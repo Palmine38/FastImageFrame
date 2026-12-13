@@ -26,6 +26,9 @@ import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.renderpearl.api.pipeline.IndexType;
 import com.mojang.renderpearl.api.pipeline.RenderPipeline;
+//#if MC >= 26.4
+import com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline;
+//#endif
 import fastimageframes.render.FogRange;
 import fastimageframes.render.FogShader;
 import net.minecraft.client.renderer.DynamicGpuData;
@@ -323,7 +326,21 @@ final class SectionMesh {
         if (type.sortOnUpload()) {
             return false;
         }
-        //#if MC >= 26.3
+        //#if MC >= 26.4
+        if (translucentPhase(type)) {
+            try {
+                for (OitStage stage : OitStage.values()) {
+                    RenderPipeline oit = type.state.pipelineProvider.apply(stage);
+                    if (oit != null && FogShader.fog(oit) == null) {
+                        return false;
+                    }
+                }
+            } catch (RuntimeException e) {
+                return false;
+            }
+        }
+        return FogShader.fog(pipeline(type)) != null;
+        //#elif MC >= 26.3
         if (translucentPhase(type) && type.state.oitPipelineSet != null) {
             try {
                 for (OitStage stage : OitStage.values()) {
@@ -468,7 +485,9 @@ final class SectionMesh {
 
     //#if MC >= 1.21.6
     private static RenderPipeline pipeline(RenderType type) {
-        //#if MC >= 1.21.11
+        //#if MC >= 26.4
+        return type.state.pipelineProvider.apply(null);
+        //#elif MC >= 1.21.11
         return type.pipeline();
         //#else
         return ((RenderType.CompositeRenderType) type).renderPipeline;
@@ -564,20 +583,36 @@ final class SectionMesh {
     private static void draw(RenderPass pass, Batch batch, OitStage stage) {
         PreparedRenderType prepared = batch.prepared;
         boolean iris = batch.parts.get(0).ids != null;
+        //#if MC >= 26.4
+        RenderPipeline base = prepared.pipelineProvider().apply(stage);
+        //#else
         RenderPipeline base = stage == null ? prepared.pipeline() : prepared.oitPipelineSet().getPipeline(stage);
-        RenderPipeline pipeline = iris ? base : FogShader.fog(base);
+        //#endif
+        RenderPipeline pipeline = base == null || iris ? base : FogShader.fog(base);
         if (pipeline == null) {
             return;
         }
+        //#if MC >= 26.4
+        CompiledRenderPipeline compiled = RenderSystem.getCompiledPipelineNullable(pipeline, pass.activeSubpass());
+        if (compiled == null) {
+            FastImageFrames.LOGGER.warn("Could not compile {} for baked frames, they are copied each frame instead", pipeline.getLocation());
+            broken = true;
+            return;
+        }
+        //#endif
         pass.pushDebugGroup(() -> "Fast ImageFrames baked frames");
         if (iris) {
             IrisCompat.beginEntities();
         }
         try {
+            //#if MC >= 26.4
+            pass.setPipeline(compiled);
+            //#else
             pass.setPipeline(RenderSystem.getCompiledPipeline(pipeline));
             if (prepared.scissorState().enabled()) {
                 pass.enableScissor(prepared.scissorState().x(), prepared.scissorState().y(), prepared.scissorState().width(), prepared.scissorState().height());
             }
+            //#endif
             RenderSystem.bindDefaultUniforms(pass);
             for (PreparedRenderType.Texture texture : prepared.textures()) {
                 pass.setUniform(texture.name(), texture.textureView(), texture.sampler());

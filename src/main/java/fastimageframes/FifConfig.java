@@ -1,12 +1,20 @@
 package fastimageframes;
 
-import eu.midnightdust.lib.config.MidnightConfig;
 import fastimageframes.atlas.MapAtlas;
+//#if MC >= 26.4
+import fastimageframes.config.OwnConfig;
+//#else
+import eu.midnightdust.lib.config.MidnightConfig;
+//#endif
 import fastimageframes.hd.HdCache;
 import fastimageframes.hd.HdMaps;
 import fastimageframes.render.MapPreviews;
 
+//#if MC >= 26.4
+public class FifConfig extends OwnConfig {
+//#else
 public class FifConfig extends MidnightConfig {
+//#endif
 
     public enum AtlasSize {
         SIZE_2048(2048),

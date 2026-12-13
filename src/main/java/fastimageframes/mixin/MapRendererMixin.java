@@ -52,6 +52,14 @@ public class MapRendererMixin {
     private static final String GET_BUFFER = "Lnet/minecraft/client/renderer/MultiBufferSource;getBuffer(Lnet/minecraft/client/renderer/RenderType;)Lcom/mojang/blaze3d/vertex/VertexConsumer;";
     //#endif
 
+    //#if MC >= 26.4
+    @Unique
+    private static final String RENDER = "submit";
+    //#else
+    @Unique
+    private static final String RENDER = "render";
+    //#endif
+
     @Unique
     private static MapAtlas.Slot fif$slot;
 
@@ -76,7 +84,7 @@ public class MapRendererMixin {
         return original.call(data);
     }
 
-    @Inject(method = "render", at = @At("HEAD"))
+    @Inject(method = RENDER, at = @At("HEAD"))
     //#if MC >= 1.21.9
     private void fif$pickSlot(MapRenderState state, PoseStack poseStack, SubmitNodeCollector collector, boolean active, int light, CallbackInfo ci) {
     //#else
@@ -90,14 +98,14 @@ public class MapRendererMixin {
         }
     }
 
-    @WrapOperation(method = "render", at = @At(value = "INVOKE", target = TEXT, ordinal = 0))
+    @WrapOperation(method = RENDER, at = @At(value = "INVOKE", target = TEXT, ordinal = 0))
     private RenderType fif$atlasLayer(Identifier texture, Operation<RenderType> original) {
         MapAtlas.Slot slot = fif$slot;
         return slot != null ? slot.layer() : original.call(texture);
     }
 
     //#if MC >= 1.21.9
-    @ModifyArg(method = "render", at = @At(value = "INVOKE", target = SUBMIT, ordinal = 0), index = 2)
+    @ModifyArg(method = RENDER, at = @At(value = "INVOKE", target = SUBMIT, ordinal = 0), index = 2)
     private SubmitNodeCollector.CustomGeometryRenderer fif$remapUvs(SubmitNodeCollector.CustomGeometryRenderer renderer) {
         MapAtlas.Slot slot = fif$slot;
         if (slot == null) {
@@ -106,7 +114,7 @@ public class MapRendererMixin {
         return (pose, consumer) -> renderer.render(pose, UvRemapConsumer.INSTANCE.wrap(consumer, slot));
     }
     //#else
-    @ModifyExpressionValue(method = "render", at = @At(value = "INVOKE", target = GET_BUFFER, ordinal = 0))
+    @ModifyExpressionValue(method = RENDER, at = @At(value = "INVOKE", target = GET_BUFFER, ordinal = 0))
     private VertexConsumer fif$remapUvs(VertexConsumer consumer) {
         MapAtlas.Slot slot = fif$slot;
         return slot != null ? UvRemapConsumer.INSTANCE.wrap(consumer, slot) : consumer;

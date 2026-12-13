@@ -1,6 +1,5 @@
 package fastimageframes.config;
 
-import eu.midnightdust.lib.config.MidnightConfig;
 import fastimageframes.FastImageFrames;
 import fastimageframes.FifConfig;
 
@@ -78,13 +77,13 @@ public final class ConfigValues {
                 throw new IllegalStateException(e);
             }
         }
-        MidnightConfig.write(FastImageFrames.MOD_ID);
+        FifConfig.write(FastImageFrames.MOD_ID);
         FifConfig.onChanged();
     }
 
     private static Field[] entries() {
         return Arrays.stream(FifConfig.class.getFields())
-                .filter(field -> Modifier.isStatic(field.getModifiers()) && field.isAnnotationPresent(MidnightConfig.Entry.class))
+                .filter(field -> Modifier.isStatic(field.getModifiers()) && field.isAnnotationPresent(FifConfig.Entry.class))
                 .toArray(Field[]::new);
     }
 

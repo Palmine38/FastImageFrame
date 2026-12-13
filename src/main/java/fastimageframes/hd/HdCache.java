@@ -382,13 +382,13 @@ public final class HdCache {
     }
 
     private void syncActive() {
-        boolean nowActive = IfcLink.isLinked() && FifConfig.hdActive() && IfcLink.isIfcHdEnabled();
+        boolean nowActive = IfcLink.isAvailable() && FifConfig.hdActive() && IfcLink.isIfcHdEnabled();
         if (nowActive == active) {
             return;
         }
         active = nowActive;
         fedToIfc.clear();
-        if (active) {
+        if (active && IfcLink.isLinked()) {
             IfcLink.releaseIfcTextures();
         } else {
             pendingMultipart.clear();

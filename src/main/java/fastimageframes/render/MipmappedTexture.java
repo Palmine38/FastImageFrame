@@ -1,7 +1,17 @@
 package fastimageframes.render;
 
 import com.mojang.blaze3d.platform.NativeImage;
+import net.minecraft.client.Minecraft;
+import net.minecraft.resources.Identifier;
+//#if MC >= 26.4
+import com.mojang.renderpearl.api.device.GpuDevice;
+import com.mojang.renderpearl.api.textures.GpuTexture;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
+import net.minecraft.client.renderer.texture.ExternalTextureProvider;
+import net.minecraft.client.renderer.texture.TextureHandle;
+//#else
 import net.minecraft.client.renderer.texture.DynamicTexture;
+//#endif
 //#if MC >= 1.21.5
 import com.mojang.blaze3d.systems.RenderSystem;
 //#else
@@ -28,7 +38,108 @@ import com.mojang.blaze3d.textures.FilterMode;
 import com.mojang.blaze3d.textures.TextureFormat;
 //#endif
 
+//#if MC >= 26.4
+public class MipmappedTexture implements TextureHandle, AutoCloseable {
+
+    private GpuTexture texture;
+    private GpuTextureView textureView;
+    private NativeImage pixels;
+    private int levels = 1;
+
+    public static void register(Identifier id, MipmappedTexture texture) {
+        Minecraft.getInstance().getTextureManager().registerProvider(id, new ExternalTextureProvider(texture, (identifier, directory) -> {
+        }));
+    }
+
+    public static void release(Identifier id, MipmappedTexture texture) {
+        Minecraft.getInstance().getTextureManager().release(id);
+        if (texture != null) {
+            texture.close();
+        }
+    }
+
+    public static void replaced(MipmappedTexture previous) {
+        if (previous != null) {
+            previous.close();
+        }
+    }
+
+    protected MipmappedTexture(String label, int width, int height, int levels) {
+        allocate(label, width, height, Math.max(1, levels));
+    }
+
+    protected MipmappedTexture(String label, NativeImage image, NativeImage[] mipmaps) {
+        allocate(label, image.getWidth(), image.getHeight(), mipmaps == null ? 1 : mipmaps.length + 1);
+        pixels = image;
+        writeLevel(image, 0, 0, 0);
+        if (mipmaps != null) {
+            for (int i = 0; i < mipmaps.length; i++) {
+                writeLevel(mipmaps[i], i + 1, 0, 0);
+            }
+        }
+    }
+
+    private void allocate(String label, int width, int height, int levels) {
+        this.levels = levels;
+        GpuDevice device = RenderSystem.getDevice();
+        texture = device.createTexture(label, 5, GpuFormat.RGBA8_UNORM, width, height, 1, levels);
+        textureView = device.createTextureView(texture);
+    }
+
+    public int levels() {
+        return levels;
+    }
+
+    public GpuTexture getTexture() {
+        return texture;
+    }
+
+    public NativeImage getPixels() {
+        return pixels;
+    }
+
+    public void setPixels(NativeImage image) {
+        if (pixels != null && pixels != image) {
+            pixels.close();
+        }
+        pixels = image;
+    }
+
+    public void writeLevel(NativeImage image, int level, int x, int y) {
+        image.writeToGpuTexture(RenderSystem.getDevice().createCommandEncoder(), texture, level, 0, x, y);
+    }
+
+    @Override
+    public GpuTextureView textureView() {
+        return textureView;
+    }
+
+    @Override
+    public GpuSampler sampler() {
+        return levels > 1 ? RenderSystem.getSamplerCache().getSampler(AddressMode.REPEAT, AddressMode.REPEAT, FilterMode.LINEAR, FilterMode.NEAREST, true)
+                : RenderSystem.getSamplerCache().getRepeat(FilterMode.NEAREST);
+    }
+
+    @Override
+    public void close() {
+        setPixels(null);
+        textureView.close();
+        texture.close();
+    }
+
+//#else
 public class MipmappedTexture extends DynamicTexture {
+
+    public static void register(Identifier id, MipmappedTexture texture) {
+        Minecraft.getInstance().getTextureManager().register(id, texture);
+    }
+
+    public static void release(Identifier id, MipmappedTexture texture) {
+        Minecraft.getInstance().getTextureManager().release(id);
+    }
+
+    public static void replaced(MipmappedTexture previous) {
+    }
 
     private int levels = 1;
 
@@ -136,6 +247,8 @@ public class MipmappedTexture extends DynamicTexture {
         }
     }
     //#endif
+
+//#endif
 
     public static int levelsFor(int width, int height, int smallest) {
         int levels = 1;

@@ -20,7 +20,10 @@ TARGETS = [
     ("26.1", "26.1 to 26.1.2", ["26.1", "26.1.1", "26.1.2"]),
     ("26.2", "26.2", ["26.2"]),
     ("26.3", "26.3", ["26.3"]),
+    ("26.4", "26.4", ["26.4"]),
 ]
+if os.environ.get("ONLY"):
+    TARGETS = [t for t in TARGETS if t[0] in os.environ["ONLY"].split(",")]
 
 
 def token():

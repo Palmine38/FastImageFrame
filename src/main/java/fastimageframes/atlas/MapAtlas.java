@@ -18,8 +18,10 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.client.renderer.state.MapRenderState;
+//#if MC < 26.4
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.client.renderer.texture.DynamicTexture;
+//#endif
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.material.MapColor;
 import net.minecraft.world.level.saveddata.maps.MapId;
@@ -54,7 +56,7 @@ public final class MapAtlas {
             this.perRow = size / TILE;
             this.id = Identifier.fromNamespaceAndPath("fastimageframes", "map_atlas/" + generation + "_" + index);
             this.texture = new AtlasPageTexture(id.toString(), size, FifConfig.smoothLevels() + 1);
-            Minecraft.getInstance().getTextureManager().register(id, texture);
+            MipmappedTexture.register(id, texture);
             this.layer = RenderTypes.text(id);
             FifLayers.registerBatched(layer, 64 * 1024);
             for (int i = perRow * perRow - 1; i >= 0; i--) {
@@ -64,7 +66,7 @@ public final class MapAtlas {
 
         void close() {
             FifLayers.unregisterBatched(layer);
-            Minecraft.getInstance().getTextureManager().release(id);
+            MipmappedTexture.release(id, texture);
         }
     }
 
@@ -205,6 +207,9 @@ public final class MapAtlas {
     public void onVanillaTextureUpdated(Identifier texture, int mapId, NativeImage image, byte[] colors) {
         updateTransparency(mapId, colors);
         Slot slot = slots.get(texture);
+        if (image == null && slot != null && !slot.overridden) {
+            image = colorImage(mapId);
+        }
         if (slot != null && !slot.overridden && image != null) {
             write(slot, image);
         }
@@ -381,8 +386,12 @@ public final class MapAtlas {
     }
 
     private static NativeImage vanillaImage(Identifier texture) {
+        //#if MC >= 26.4
+        return null;
+        //#else
         AbstractTexture abstractTexture = ((TextureManagerAccessor) Minecraft.getInstance().getTextureManager()).fif$byPath().get(texture);
         return abstractTexture instanceof DynamicTexture dynamic ? dynamic.getPixels() : null;
+        //#endif
     }
 
     private static Identifier mapTextureId(int mapId) {

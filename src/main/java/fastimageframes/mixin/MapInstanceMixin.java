@@ -2,7 +2,9 @@ package fastimageframes.mixin;
 
 import fastimageframes.atlas.MapAtlas;
 import fastimageframes.atlas.MapInstanceData;
+//#if MC < 26.4
 import net.minecraft.client.renderer.texture.DynamicTexture;
+//#endif
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.saveddata.maps.MapItemSavedData;
 import org.spongepowered.asm.mixin.Final;
@@ -19,9 +21,11 @@ public class MapInstanceMixin implements MapInstanceData {
     @Shadow
     private MapItemSavedData data;
 
+    //#if MC < 26.4
     @Shadow
     @Final
     private DynamicTexture texture;
+    //#endif
 
     @Shadow
     private boolean requiresUpload;
@@ -49,11 +53,19 @@ public class MapInstanceMixin implements MapInstanceData {
 
     @Inject(method = "updateTextureIfNeeded", at = @At("TAIL"))
     private void fif$afterUpdate(CallbackInfo ci) {
+        //#if MC >= 26.4
+        if (fif$updating) {
+        //#else
         if (fif$updating && texture != null) {
+        //#endif
             fif$updating = false;
             String path = location.getPath();
             int mapId = Integer.parseInt(path, path.lastIndexOf('/') + 1, path.length(), 10);
+            //#if MC >= 26.4
+            MapAtlas.INSTANCE.onVanillaTextureUpdated(location, mapId, null, data.colors);
+            //#else
             MapAtlas.INSTANCE.onVanillaTextureUpdated(location, mapId, texture.getPixels(), data.colors);
+            //#endif
         }
     }
 

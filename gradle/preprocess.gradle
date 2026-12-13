@@ -74,6 +74,11 @@ static String preprocess(String text, String mc, File file) {
                 .replaceAll(/\bRenderTypes\b/, 'RenderType')
                 .replaceAll(/\bIdentifier\b/, 'ResourceLocation')
     }
+    if (compareVersions(mc, '26.4') >= 0) {
+        result = result
+                .replace('com.mojang.renderpearl.api.pipeline.RenderPipeline', 'com.mojang.blaze3d.pipeline.RenderPipeline')
+                .replace('com.mojang.renderpearl.api.vertex.VertexFormat', 'com.mojang.blaze3d.vertex.VertexFormat')
+    }
     return result
 }
 

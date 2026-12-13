@@ -87,7 +87,7 @@ public class FifGameTest implements FabricClientGameTest {
             FifConfig.smoothMaps = System.getenv("FIF_SMOOTH_ONLY") != null ? 4 : 0;
             FifConfig.onChanged();
         });
-        if (FakeImageFrameServer.available()) {
+        if (IfcLink.isLinked()) {
             setImageFrameClientOption(context, "notifyWhenServerSupports", false);
         }
         if (System.getenv("FIF_CPU_REPLAY") != null) {
@@ -170,7 +170,7 @@ public class FifGameTest implements FabricClientGameTest {
                 context.waitTicks(200);
                 waitForChunks(world);
                 blinkChecks(context, world, false);
-                if (FakeImageFrameServer.available() && IfcLink.isLinked()) {
+                if (FakeImageFrameServer.available() && IfcLink.isAvailable()) {
                     blinkChecks(context, world, true);
                 }
                 logResults();
@@ -220,7 +220,7 @@ public class FifGameTest implements FabricClientGameTest {
             }
             return;
         }
-        boolean cacheTests = FakeImageFrameServer.available() && IfcLink.isLinked();
+        boolean cacheTests = FakeImageFrameServer.available() && IfcLink.isAvailable();
         TestWorldSave save = null;
         int[] beforeRejoin = new int[3];
         try (TestSingleplayerContext world = context.worldBuilder().create()) {
@@ -279,7 +279,7 @@ public class FifGameTest implements FabricClientGameTest {
         try (TestSingleplayerContext world = context.worldBuilder().create()) {
             prepareWorld(world);
             benchmark(context, world);
-            if (FakeImageFrameServer.available() && IfcLink.isLinked()) {
+            if (FakeImageFrameServer.available() && IfcLink.isAvailable()) {
                 hdWallBenchmark(context, world);
             }
             logResults();
@@ -290,8 +290,10 @@ public class FifGameTest implements FabricClientGameTest {
     private void mainChecks(ClientGameTestContext context, TestSingleplayerContext world) {
         visualChecks(context, world);
         resourcePackChecks(context, world);
-        if (FakeImageFrameServer.available()) {
+        if (FakeImageFrameServer.available() && IfcLink.isLinked()) {
             imageFrameClientChecks(context, world);
+        } else if (FakeImageFrameServer.available() && IfcLink.isAvailable()) {
+            ownProtocolChecks(context, world);
         } else {
             results.add("ImageFrame Client not loaded, compatibility checks skipped");
         }
@@ -303,7 +305,7 @@ public class FifGameTest implements FabricClientGameTest {
         }
         removeChecks(context, world);
         occlusionChecks(context, world);
-        if (FakeImageFrameServer.available() && IfcLink.isLinked()) {
+        if (FakeImageFrameServer.available() && IfcLink.isAvailable()) {
             hdWallBenchmark(context, world);
         }
         configScreenChecks(context);
@@ -391,7 +393,9 @@ public class FifGameTest implements FabricClientGameTest {
     private static void click(ClientGameTestContext context, String option) {
         context.runOnClient(client -> {
             Button button = (Button) widget(client, option);
-            //#if MC >= 1.21.9
+            //#if MC >= 26.4
+            button.onPress(new KeyEvent(0, 0, 0, false));
+            //#elif MC >= 1.21.9
             button.onPress(new KeyEvent(0, 0, 0));
             //#else
             button.onPress();
@@ -471,7 +475,7 @@ public class FifGameTest implements FabricClientGameTest {
         context.waitTicks(100);
         check(FakeImageFrameServer.requests(cacheBig) == big && FakeImageFrameServer.requests(cacheDenied) == denied,
                 "joining again: HD maps shown from the disk cache, no download");
-        check(FakeImageFrameServer.ACKNOWLEDGED.get() > acknowledged, "ImageFrame Client still answers the handshake");
+        check(FakeImageFrameServer.ACKNOWLEDGED.get() > acknowledged, "the ImageFrame handshake is still answered");
         context.takeScreenshot("cache-rejoin");
     }
 
@@ -598,6 +602,14 @@ public class FifGameTest implements FabricClientGameTest {
             check(gpuDraws > shadowDraws, "baked frames drawn from the GPU with the shader pack: " + (gpuDraws - shadowDraws) + " draws in 2 s, " + shadowDraws
                     + " in the shadow pass");
         }
+        if (!shaders && System.getenv("FIF_CPU_REPLAY") == null) {
+            world.getServer().runCommand(views[0][1]);
+            context.waitTicks(20);
+            int before = context.computeOnClient(client -> BakedFrames.INSTANCE.gpuDraws());
+            context.waitTicks(40);
+            int gpuDraws = context.computeOnClient(client -> BakedFrames.INSTANCE.gpuDraws()) - before;
+            check(gpuDraws > 0, "baked frames drawn from the GPU: " + gpuDraws + " draws in 2 s");
+        }
         //#endif
         int expected = itemFramesBaked() ? 12 + itemSamples().length - 2 : 12;
         int baked = 0;
@@ -672,6 +684,41 @@ public class FifGameTest implements FabricClientGameTest {
         } catch (IOException e) {
             throw new RuntimeException(e);
         }
+    }
+
+    private void ownProtocolChecks(ClientGameTestContext context, TestSingleplayerContext world) {
+        int sceneZ = baseZ + 90;
+        List<Integer> ids = new ArrayList<>();
+        world.getServer().runOnServer(server -> {
+            ServerLevel level = server.overworld();
+            Random random = new Random(3);
+            for (int row = 0; row < 3; row++) {
+                for (int col = 0; col < 3; col++) {
+                    MapId id = randomMap(level, random, false);
+                    FakeImageFrameServer.HD_IMAGES.put(id.id(), png(col, 2 - row, 3, 3, 256));
+                    ids.add(id.id());
+                    BlockPos pos = new BlockPos(baseX - 1 + col, baseY + 1 + row, sceneZ);
+                    level.setBlockAndUpdate(pos.north(), Blocks.STONE.defaultBlockState());
+                    spawnFrame(level, pos, Direction.SOUTH, id, false);
+                }
+            }
+        });
+        world.getServer().runCommand(String.format(Locale.ROOT, "tp @a %.1f %d %.1f 180 -10", baseX + 0.5, baseY + 1, sceneZ + 4.5));
+        setFif(context, true);
+        context.waitFor(client -> HdCache.INSTANCE.isServerSupported(), 600);
+        check(FakeImageFrameServer.ACKNOWLEDGED.get() > 0, "without ImageFrame Client: Fast ImageFrames answers the ImageFrame handshake");
+        context.waitFor(client -> ids.stream().allMatch(FifGameTest::hdShown), 1200);
+        context.waitTicks(40);
+        check(ids.stream().allMatch(id -> FakeImageFrameServer.requests(id) == 1), "without ImageFrame Client: " + ids.size() + " HD maps downloaded once each, "
+                + FakeImageFrameServer.REQUESTS.get() + " request(s)");
+        Path hd = context.takeScreenshot("own-hd");
+        setHdLod(context, false);
+        context.waitTicks(30);
+        Path plain = context.takeScreenshot("own-no-hd");
+        setHdLod(context, true);
+        context.waitFor(client -> ids.stream().allMatch(FifGameTest::hdShown), 600);
+        double hdDiff = differingPercent(plain, hd);
+        check(hdDiff > 2.0, String.format(Locale.ROOT, "without ImageFrame Client: HD images really shown (%.1f%% pixels differ from the vanilla colors)", hdDiff));
     }
 
     private void imageFrameClientChecks(ClientGameTestContext context, TestSingleplayerContext world) {
@@ -1047,8 +1094,11 @@ public class FifGameTest implements FabricClientGameTest {
         setFif(context, true);
         context.waitFor(client -> ids.stream().allMatch(HdMaps.INSTANCE::isInAtlas), 2400);
         context.waitTicks(40);
-        results.add(measure(context, "1600 HD maps | ImageFrame Client + Fast ImageFrames"));
+        results.add(measure(context, IfcLink.isLinked() ? "1600 HD maps | ImageFrame Client + Fast ImageFrames" : "1600 HD maps | Fast ImageFrames alone"));
         context.takeScreenshot("bench-hd-wall");
+        if (!IfcLink.isLinked()) {
+            return;
+        }
 
         setFif(context, false);
         context.waitFor(client -> ids.stream().allMatch(id -> ifcTexture(id) != null), 2400);
@@ -1396,7 +1446,7 @@ public class FifGameTest implements FabricClientGameTest {
     }
 
     private static boolean hdShown(int mapId) {
-        return ifcTexture(mapId) != null || HdMaps.INSTANCE.getTextureSize(mapId) > 0;
+        return IfcLink.isLinked() && ifcTexture(mapId) != null || HdMaps.INSTANCE.getTextureSize(mapId) > 0;
     }
 
     private static void setImageFrameClientHd(ClientGameTestContext context, boolean enabled) {

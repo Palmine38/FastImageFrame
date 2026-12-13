@@ -40,6 +40,7 @@ fabricApi {
 
 tasks.matching { it.name == 'runClientGameTest' }.configureEach {
     jvmArgs '-Djava.awt.headless=true'
+    findProperty('graphics_backend')?.with { args '--graphicsBackend', it }
 }
 
 findProperty('extra_mods_dir')?.with { dir ->

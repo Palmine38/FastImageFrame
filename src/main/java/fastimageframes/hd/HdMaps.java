@@ -407,7 +407,8 @@ public final class HdMaps {
                 continue;
             }
             long previousBytes = entry.texture == null ? 0 : entry.texture.getSizeBytes();
-            minecraft.getTextureManager().register(entry.textureId, texture);
+            MipmappedTexture.register(entry.textureId, texture);
+            MipmappedTexture.replaced(entry.texture);
             textureBytes += texture.getSizeBytes() - previousBytes;
             entry.texture = texture;
             entry.textureSize = result.size();
@@ -479,7 +480,7 @@ public final class HdMaps {
             return;
         }
         textureBytes -= entry.texture.getSizeBytes();
-        Minecraft.getInstance().getTextureManager().release(entry.textureId);
+        MipmappedTexture.release(entry.textureId, entry.texture);
         entry.texture = null;
         entry.textureSize = 0;
         entry.downgradeSinceTick = -1;

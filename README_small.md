@@ -35,9 +35,14 @@ vanilla screenshots.
   test at strength 4). When a map is bigger on screen than its image, it looks the same as before. No FPS cost on map
   walls; maps repainted all the time cost a little CPU.
 
-### ImageFrame Client HD images
+### ImageFrame HD images
 
-With [ImageFrame Client](https://modrinth.com/mod/imageframeclient) installed, Fast ImageFrames handles its HD images:
+With [ImageFrame Client](https://modrinth.com/mod/imageframeclient) installed, or on its own (see below), Fast
+ImageFrames handles the HD images of the ImageFrame plugin:
+
+- **HD images without ImageFrame Client**: when ImageFrame Client is not installed, Fast ImageFrames talks to the
+  ImageFrame plugin itself and shows the HD images on its own, for example on a Minecraft version ImageFrame Client is
+  not out for yet. The map previews in the inventory still need ImageFrame Client.
 
 - **Level of detail**: each image is drawn at the resolution its size on screen needs. Far images use no video memory
   of their own, near ones get sharper.
@@ -64,7 +69,7 @@ On a real Paper server with a wall of 2160 HD images (4000 px each): about 30 FP
 about 800 FPS with Fast ImageFrames.
 
 ## Compatibility
-- Minecraft **1.21.4 to 1.21.11** and **26.1 to 26.3** on Fabric.
+- Minecraft **1.21.4 to 1.21.11** and **26.1 to 26.4** on Fabric, with OpenGL or Vulkan.
 - **Sodium**, **Lithium**, **Iris**, even with shader packs, **ImmediatelyFast**, **Entity Culling**, **FerriteCore**, **ETF**, **EMF**, etc. (it should be compatible with every mod).
 
 ## Known incompatibilities

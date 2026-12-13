@@ -48,7 +48,9 @@ public final class FogShader {
     }
 
     private static boolean compiles(RenderPipeline pipeline) {
-        //#if MC >= 26.3
+        //#if MC >= 26.4
+        return true;
+        //#elif MC >= 26.3
         return RenderSystem.getCompiledPipelineNullable(pipeline) != null;
         //#else
         return RenderSystem.getDevice().precompilePipeline(pipeline).isValid();

@@ -20,7 +20,10 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 //#else
 import net.minecraft.client.gui.GuiGraphics;
 //#endif
-//#if MC >= 1.21.6
+//#if MC >= 26.4
+import net.minecraft.client.gui.GuiPipeline;
+import org.joml.Matrix3x2fStack;
+//#elif MC >= 1.21.6
 import net.minecraft.client.renderer.RenderPipelines;
 import org.joml.Matrix3x2fStack;
 //#else
@@ -68,6 +71,7 @@ public final class MapPreviews {
         long generation;
         long[] built;
         boolean registered;
+        MipmappedTexture texture;
         boolean building;
         final AtomicReference<Result> result = new AtomicReference<>();
 
@@ -315,7 +319,9 @@ public final class MapPreviews {
         }
         MipmappedTexture texture = new MipmappedTexture(preview.textureId.toString(), image, null);
         texture.setPixels(new NativeImage(1, 1, false));
-        Minecraft.getInstance().getTextureManager().register(preview.textureId, texture);
+        MipmappedTexture.register(preview.textureId, texture);
+        MipmappedTexture.replaced(preview.texture);
+        preview.texture = texture;
         preview.registered = true;
     }
 
@@ -338,7 +344,8 @@ public final class MapPreviews {
     private void release(Preview preview) {
         if (preview.registered) {
             preview.registered = false;
-            Minecraft.getInstance().getTextureManager().release(preview.textureId);
+            MipmappedTexture.release(preview.textureId, preview.texture);
+            preview.texture = null;
         }
     }
 
@@ -493,7 +500,11 @@ public final class MapPreviews {
     private static void blit(GuiGraphics graphics, Identifier texture, int x, int y, int width, int height, int textureWidth, int textureHeight) {
     //#endif
         //#if MC >= 1.21.6
+        //#if MC >= 26.4
+        graphics.blit(GuiPipeline.TEXTURED, texture, x, y, 0F, 0F, width, height, textureWidth, textureHeight);
+        //#else
         graphics.blit(RenderPipelines.GUI_TEXTURED, texture, x, y, 0F, 0F, width, height, textureWidth, textureHeight);
+        //#endif
         //#else
         graphics.blit(RenderType::guiTextured, texture, x, y, 0F, 0F, width, height, textureWidth, textureHeight);
         //#endif

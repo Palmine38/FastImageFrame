@@ -3,7 +3,6 @@ package fastimageframes;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import eu.midnightdust.lib.config.MidnightConfig;
 import fastimageframes.bake.BakedFrames;
 import fastimageframes.config.ConfigValues;
 import fastimageframes.hd.HdCache;
@@ -42,7 +41,7 @@ public class FastImageFrames implements ClientModInitializer {
     public void onInitializeClient() {
         migrate();
         ConfigValues.captureDefaults();
-        MidnightConfig.init(MOD_ID, FifConfig.class);
+        FifConfig.init(MOD_ID, FifConfig.class);
         IfcLink.init();
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             Shaders.tick();

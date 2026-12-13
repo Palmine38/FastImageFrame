@@ -25,7 +25,7 @@ import java.util.function.Consumer;
 
 public class FakeImageFrameServer implements ModInitializer {
 
-    private static final String PAYLOADS = "com.loohp.imageframe.payload.";
+    private static final String PAYLOADS = FabricLoader.getInstance().isModLoaded("imageframeclient") ? "com.loohp.imageframe.payload." : "fastimageframes.ifc.HdPayloads$";
     private static final int CHUNK_SIZE = 32000;
 
     public static final Map<Integer, byte[]> HD_IMAGES = new ConcurrentHashMap<>();
@@ -49,7 +49,7 @@ public class FakeImageFrameServer implements ModInitializer {
     }
 
     public static boolean available() {
-        return FabricLoader.getInstance().isModLoaded("imageframeclient");
+        return System.getenv("FIF_NO_SERVER") == null;
     }
 
     @Override

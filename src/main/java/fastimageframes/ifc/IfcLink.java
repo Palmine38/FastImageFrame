@@ -23,6 +23,7 @@ public final class IfcLink {
     private static final String PAYLOADS = ROOT + "payload.";
 
     private static boolean linked;
+    private static boolean own;
     private static Object ifcClient;
     private static Method loadedHdMap;
     private static Field useNativeResMapImages;
@@ -48,6 +49,7 @@ public final class IfcLink {
 
     public static void init() {
         if (!FabricLoader.getInstance().isModLoaded("imageframeclient")) {
+            initOwn();
             return;
         }
         try {
@@ -112,8 +114,36 @@ public final class IfcLink {
         }
     }
 
+    @SuppressWarnings("unchecked")
+    private static void initOwn() {
+        try {
+            HdPayloads.register();
+            requestType = (CustomPacketPayload.Type<CustomPacketPayload>) (CustomPacketPayload.Type<?>) HdPayloads.ServerboundHdImageRequest.ID;
+            ClientPlayNetworking.registerGlobalReceiver(HdPayloads.ClientboundAcknowledgement.ID, (payload, context) -> {
+                ClientPlayNetworking.send(new HdPayloads.ServerboundAcknowledgement(payload.id()));
+                HdCache.INSTANCE.setServerSupported(true);
+            });
+            ClientPlayNetworking.registerGlobalReceiver(HdPayloads.ClientboundHdImageResponse.ID, (payload, context) ->
+                    HdCache.INSTANCE.onHdResponse(payload.mapId(), payload.requestAccepted(), payload.data(), payload.multipart()));
+            ClientPlayNetworking.registerGlobalReceiver(HdPayloads.ClientboundHdImageMultipartResponse.ID, (payload, context) ->
+                    HdCache.INSTANCE.onHdMultipart(payload.multipart(), payload.index(), payload.data(), payload.end()));
+            ClientPlayNetworking.registerGlobalReceiver(HdPayloads.ClientboundImageUpdatedSignal.ID, (payload, context) ->
+                    HdCache.INSTANCE.onImageUpdated(payload.mapIds()));
+            ClientPlayNetworking.registerGlobalReceiver(HdPayloads.ClientboundImageMapDetailsResponse.ID, (payload, context) -> {
+            });
+            own = true;
+            FastImageFrames.LOGGER.info("ImageFrame Client not installed: Fast ImageFrames talks to ImageFrame itself for HD images");
+        } catch (Throwable e) {
+            FastImageFrames.LOGGER.warn("Unable to register the ImageFrame channels, HD images are disabled", e);
+        }
+    }
+
     public static boolean isLinked() {
         return linked;
+    }
+
+    public static boolean isAvailable() {
+        return linked || own;
     }
 
     public static Identifier loadedHdTexture(int mapId) {
@@ -128,6 +158,9 @@ public final class IfcLink {
     }
 
     public static boolean isIfcHdEnabled() {
+        if (!linked) {
+            return true;
+        }
         try {
             return useNativeResMapImages.getBoolean(null);
         } catch (IllegalAccessException e) {
@@ -137,7 +170,7 @@ public final class IfcLink {
 
     public static boolean canRequest() {
         try {
-            return linked && Minecraft.getInstance().getConnection() != null && ClientPlayNetworking.canSend(requestType);
+            return (linked || own) && Minecraft.getInstance().getConnection() != null && ClientPlayNetworking.canSend(requestType);
         } catch (RuntimeException e) {
             return false;
         }
@@ -145,7 +178,7 @@ public final class IfcLink {
 
     public static boolean sendHdRequest(int mapId) {
         try {
-            ClientPlayNetworking.send((CustomPacketPayload) hdRequest.newInstance(mapId));
+            ClientPlayNetworking.send(own ? new HdPayloads.ServerboundHdImageRequest(mapId) : (CustomPacketPayload) hdRequest.newInstance(mapId));
             return true;
         } catch (ReflectiveOperationException | RuntimeException e) {
             FastImageFrames.LOGGER.warn("Unable to request the HD image of map {}", mapId, e);
