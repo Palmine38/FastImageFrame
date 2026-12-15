@@ -87,6 +87,13 @@ public class FifGameTest implements FabricClientGameTest {
             FifConfig.smoothMaps = System.getenv("FIF_SMOOTH_ONLY") != null ? 4 : 0;
             FifConfig.onChanged();
         });
+        if (System.getenv("FIF_MORECULLING_FRAMES") == null) {
+            try {
+                Object config = Class.forName("ca.fxco.moreculling.MoreCulling").getField("CONFIG").get(null);
+                config.getClass().getField("useCustomItemFrameRenderer").setBoolean(config, false);
+            } catch (ReflectiveOperationException ignored) {
+            }
+        }
         if (IfcLink.isLinked()) {
             setImageFrameClientOption(context, "notifyWhenServerSupports", false);
         }
@@ -107,6 +114,17 @@ public class FifGameTest implements FabricClientGameTest {
                     check(context.computeOnClient(client -> fastimageframes.render.Shaders.active()), "shader pack in use: " + Path.of(pack).getFileName());
                 }
                 visualChecks(context, world);
+                logResults();
+                context.waitTicks(100);
+            }
+            return;
+        }
+        if (System.getenv("FIF_SHIELD_ONLY") != null) {
+            try (TestSingleplayerContext world = context.worldBuilder().create()) {
+                prepareWorld(world);
+                context.waitTicks(200);
+                waitForChunks(world);
+                shieldWallChecks(context, world, true);
                 logResults();
                 context.waitTicks(100);
             }
@@ -618,6 +636,135 @@ public class FifGameTest implements FabricClientGameTest {
             baked = context.computeOnClient(client -> BakedFrames.INSTANCE.bakedCount());
         }
         check(baked >= expected, "visual scene frames baked: " + baked + " (not baked since start: " + context.computeOnClient(client -> BakedFrames.INSTANCE.debugReasons()) + ")");
+        if (itemFramesBaked() && (System.getenv("FIF_VIEWS") == null || System.getenv("FIF_VIEWS").contains("shields"))) {
+            shieldWallChecks(context, world, false);
+        }
+    }
+
+    private static final String PATTERNED_SHIELD = "{id:\"minecraft:shield\",count:1,components:{\"minecraft:base_color\":\"red\",\"minecraft:banner_patterns\":["
+            + "{pattern:\"minecraft:creeper\",color:\"black\"},{pattern:\"minecraft:border\",color:\"yellow\"},{pattern:\"minecraft:stripe_center\",color:\"white\"}],"
+            + "\"minecraft:enchantment_glint_override\":true}}";
+
+    private void spawnWall(ClientGameTestContext context, TestSingleplayerContext world, String item) {
+        world.getServer().runCommand("fill -17 -62 -41 16 -40 -24 air");
+        world.getServer().runCommand("fill -17 -62 -41 16 -40 -41 stone");
+        for (int row = 0; row < 18; row++) {
+            for (int col = 0; col < 32; col++) {
+                world.getServer().runCommand(String.format(Locale.ROOT, "summon minecraft:item_frame %d %d -40 {Facing:3b,Fixed:1b,ItemRotation:%db,Item:%s}",
+                        col - 16, row - 61, (row + col) % 4, item));
+            }
+        }
+        world.getServer().runCommand("gamemode creative @a");
+        world.getServer().runOnServer(server -> {
+            net.minecraft.server.level.ServerPlayer player = server.getPlayerList().getPlayers().get(0);
+            player.getAbilities().flying = true;
+            player.onUpdateAbilities();
+        });
+        world.getServer().runCommand("tp @a 0.5 -52.6 -25.5 180 0");
+        context.waitTicks(60);
+        waitForChunks(world);
+    }
+
+    private void clearWall(ClientGameTestContext context, TestSingleplayerContext world) {
+        world.getServer().runCommand("kill @e[type=minecraft:item_frame,x=-17,y=-62,z=-41,dx=34,dy=23,dz=2]");
+        world.getServer().runCommand("fill -17 -62 -41 16 -40 -41 air");
+        context.waitTicks(20);
+    }
+
+    private int awaitBaked(ClientGameTestContext context, int expected) {
+        int baked = 0;
+        for (int i = 0; i < 30 && baked < expected; i++) {
+            context.waitTicks(10);
+            baked = context.computeOnClient(client -> BakedFrames.INSTANCE.bakedCount());
+        }
+        return baked;
+    }
+
+    private void shieldWallChecks(ClientGameTestContext context, TestSingleplayerContext world, boolean bench) {
+        spawnWall(context, world, PATTERNED_SHIELD);
+        context.runOnClient(client -> client.options.glintSpeed().set(0.0));
+        setFif(context, false);
+        context.waitTicks(40);
+        Path vanilla = context.takeScreenshot("visual-shields-vanilla");
+        setFif(context, true);
+        int baked = awaitBaked(context, 576);
+        context.waitTicks(20);
+        Path fast = context.takeScreenshot("visual-shields-fast");
+        double diff = differingPercent(vanilla, fast);
+        double worst = worstCell(vanilla, fast, 32);
+        context.runOnClient(client -> client.options.glintSpeed().set(0.5));
+        check(baked >= 576, "shield wall frames baked: " + baked);
+        check(worst < 5.0, String.format(Locale.ROOT, "visual shields: %.3f%% pixels differ from vanilla, worst column %.2f%% (limit 5%%)", diff, worst));
+        clearWall(context, world);
+        if (bench && System.getenv("FIF_HEAVY") != null) {
+            heavyItemsBenchmark(context, world);
+        }
+    }
+
+    private void heavyItemsBenchmark(ClientGameTestContext context, TestSingleplayerContext world) {
+        String[][] items = {
+                {"patterned shield + glint", PATTERNED_SHIELD},
+                {"patterned banner", "{id:\"minecraft:white_banner\",count:1,components:{\"minecraft:banner_patterns\":[{pattern:\"minecraft:creeper\",color:\"black\"},"
+                        + "{pattern:\"minecraft:border\",color:\"yellow\"},{pattern:\"minecraft:stripe_center\",color:\"red\"}]}}"},
+                {"enchanted diamond sword", "{id:\"minecraft:diamond_sword\",count:1,components:{\"minecraft:enchantment_glint_override\":true}}"},
+                {"trident", "{id:\"minecraft:trident\",count:1}"},
+                {"copper golem statue", "{id:\"minecraft:copper_golem_statue\",count:1}"},
+                {"compass", "{id:\"minecraft:compass\",count:1}"},
+                {"clock", "{id:\"minecraft:clock\",count:1}"},
+                {"plain shield", "{id:\"minecraft:shield\",count:1}"},
+                {"grass block", "{id:\"minecraft:grass_block\",count:1}"},
+        };
+        String only = System.getenv("FIF_HEAVY_ITEMS");
+        int rounds = Integer.parseInt(System.getenv().getOrDefault("FIF_ROUNDS", "2"));
+        for (String[] item : items) {
+            if (only != null && !List.of(only.split(",")).contains(item[0])) {
+                continue;
+            }
+            spawnWall(context, world, item[1]);
+            setFif(context, true);
+            int baked = awaitBaked(context, 576);
+            results.add(item[0] + ": baked " + baked + " / 576, not baked since start: " + context.computeOnClient(client -> BakedFrames.INSTANCE.debugReasons()));
+            for (int round = 0; round < rounds; round++) {
+                for (int step = 0; step < 2; step++) {
+                    boolean on = round % 2 == 0 ? step == 1 : step == 0;
+                    setFif(context, on);
+                    results.add(measure(context, String.format(Locale.ROOT, "576 %-24s | %s", item[0], on ? "Fast ImageFrames" : "vanilla")));
+                }
+            }
+            setFif(context, true);
+            clearWall(context, world);
+        }
+    }
+
+    private static double worstCell(Path a, Path b, int columns) {
+        try {
+            BufferedImage imageA = ImageIO.read(a.toFile());
+            BufferedImage imageB = ImageIO.read(b.toFile());
+            int width = imageA.getWidth();
+            int height = imageA.getHeight();
+            int band = Math.max(1, width / (columns * 2));
+            double worst = 0;
+            for (int x0 = 0; x0 < width; x0 += band) {
+                int differing = 0;
+                int total = 0;
+                for (int x = x0; x < Math.min(width, x0 + band); x++) {
+                    for (int y = 0; y < height; y++) {
+                        int pa = imageA.getRGB(x, y);
+                        int pb = imageB.getRGB(x, y);
+                        int diff = Math.max(Math.abs(((pa >> 16) & 0xFF) - ((pb >> 16) & 0xFF)),
+                                Math.max(Math.abs(((pa >> 8) & 0xFF) - ((pb >> 8) & 0xFF)), Math.abs((pa & 0xFF) - (pb & 0xFF))));
+                        if (diff > 16) {
+                            differing++;
+                        }
+                        total++;
+                    }
+                }
+                worst = Math.max(worst, differing * 100.0 / total);
+            }
+            return worst;
+        } catch (IOException e) {
+            throw new RuntimeException(e);
+        }
     }
 
     private void resourcePackChecks(ClientGameTestContext context, TestSingleplayerContext world) {

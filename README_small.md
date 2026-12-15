@@ -1,15 +1,18 @@
 # Fast ImageFrames
-The best mod to pair with [ImageFrame Client mod](https://modrinth.com/mod/imageframeclient), by [LOOHP](https://modrinth.com/user/LOOHP). Also fixes the incompatibility issue between ImageFrame Client and ImmediatelyFast.
+**Item frames and map walls, rendered up to 50 times faster, same look as vanilla.**
+
+Fast ImageFrames is a client-side Fabric mod that optimizes every item frame and every map in the game: map art walls,
+shops and storage rooms full of item frames, decorated bases. It works on any server and in singleplayer, nothing to
+install on the server, and nothing changes on screen: every feature is checked against vanilla screenshots.
+
+Playing on a server with the [ImageFrame](https://modrinth.com/plugin/imageframe) plugin by
+[LOOHP](https://modrinth.com/user/LOOHP)? Fast ImageFrames also shows its HD images, with or without
+[ImageFrame Client](https://modrinth.com/mod/imageframeclient), and fixes the incompatibility between ImageFrame Client
+and ImmediatelyFast.
 
 DM me here on [Discord](https://discord.com/users/852481562288062504) if you encounter any issues with the mod, or if you have suggestions.
 
-![Low and stuttering FPS (Fabulously Optimized base modpack) on a wall of image frames.](https://cdn.modrinth.com/data/cached_images/464e43e14fe40e5798838737e39eefcd8ce50ebd.png)
-![Fabulously Optimized + Fast ImageFrames: the FPS nearly quadrupled while being much more stable.](https://cdn.modrinth.com/data/cached_images/52ff087cc205d94c6d1b328a562174bf1ce647f1.png)
-**Item frames and map walls, rendered up to 50 times faster, same look as vanilla.**
-
-Fast ImageFrames is a client-side Fabric mod. Big map art walls, ImageFrame servers and shops full of item frames stop
-dragging your FPS down. Nothing to install on the server, nothing changes on screen: every feature is checked against
-vanilla screenshots.
+![64x36 wall of item frames and image frames: Vanilla 25 FPS, Fabulously Optimized 32 FPS, FO + Fast ImageFrames 677 FPS; with ImageFrame Client: 15, 15 and 232 FPS.](https://files.catbox.moe/mb8dgv.png)
 
 ## What it does
 
@@ -22,7 +25,8 @@ vanilla screenshots.
   walls stay in video memory and are drawn straight from there, with or without a shader pack (on 1.21.6 and later).
 - **Animated images (ImageFrame GIFs)** stay baked while they play: only the texture coordinates are swapped.
 - **Baked item frames**: frames holding any item (blocks, tools, enchanted items, banners,
-  shields, compasses, clocks...) are baked too.
+  shields, compasses, clocks...) are baked too. Heavy items such as patterned shields and banners are drawn as fast as
+  a plain block: 576 patterned enchanted shields on 26.3, 117 FPS vanilla, 1670 FPS with Fast ImageFrames.
 - **Lighter frame model**: the edges between two frames and the back of the frames are not drawn when they can't be
   seen. Resource packs that change the frame (invisible frames...) are respected.
 - **Hidden frames are skipped**: frames behind blocks are not drawn, baked or not, using the game's (or Sodium's)

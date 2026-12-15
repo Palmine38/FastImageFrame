@@ -11,8 +11,11 @@ START=$(date +%s)
 bash tools/test_all.sh "$@" > "$OUT" 2>&1 &
 TEST_PID=$!
 
+MARKER="$(cygpath -w "$(pwd)/versions")\\"
+export MARKER
+
 kill_game() {
-    powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='java.exe' or Name='javaw.exe'\" | Where-Object { \$_.CommandLine -match 'fabric.client.gametest' } | ForEach-Object { Stop-Process -Id \$_.ProcessId -Force -ErrorAction SilentlyContinue }; Get-Process WerFault,WerFaultSecure -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue" > /dev/null 2>&1
+    powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='java.exe' or Name='javaw.exe'\" | Where-Object { \$_.CommandLine -match 'fabric.client.gametest' -and \$_.CommandLine.Contains(\$env:MARKER) -and \$_.CommandLine -notmatch 'showcase' } | ForEach-Object { Stop-Process -Id \$_.ProcessId -Force -ErrorAction SilentlyContinue }" > /dev/null 2>&1
 }
 
 while kill -0 $TEST_PID 2>/dev/null; do

@@ -24,7 +24,29 @@ for name in "${versions[@]}"; do
     echo "== $name ${extra[*]}"
     rm -rf "$dir/build/run/clientGameTest"
     log="test-results/$name.log"
-    if (cd "$dir" && JAVA_HOME="$java_home" timeout 2700 ./gradlew runClientGameTest --no-daemon "${extra[@]}" > "../../$log" 2>&1); then
+    (cd "$dir" && JAVA_HOME="$java_home" timeout 2700 ./gradlew runClientGameTest --no-daemon "${extra[@]}" > "../../$log" 2>&1) &
+    run=$!
+    marker="$(cygpath -w "$(pwd)/$dir")\\"
+    started=$(date +%s)
+    while kill -0 $run 2>/dev/null; do
+        sleep 10
+        [ -f "$log" ] || continue
+        age=$(( $(date +%s) - $(stat -c %Y "$log") ))
+        reason=""
+        if grep -qE "AssertionError|Minecraft has crashed|Unreported exception thrown|ReportedException" "$log" && [ $age -gt 40 ]; then
+            reason="error logged, game still open ${age}s later"
+        elif grep -q "===== RESULTS" "$log" && [ $age -gt 60 ]; then
+            reason="results logged, game still open ${age}s later"
+        elif [ $(( $(date +%s) - started )) -gt 120 ] && [ $age -gt 420 ]; then
+            reason="log silent for ${age}s"
+        fi
+        if [ -n "$reason" ]; then
+            echo "   watchdog: $reason, closing this test game only"
+            MARKER="$marker" powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='java.exe' or Name='javaw.exe'\" | Where-Object { \$_.CommandLine -match 'fabric.client.gametest' -and \$_.CommandLine.Contains(\$env:MARKER) -and \$_.CommandLine -notmatch 'showcase' } | ForEach-Object { Stop-Process -Id \$_.ProcessId -Force -ErrorAction SilentlyContinue }" > /dev/null 2>&1
+            sleep 30
+        fi
+    done
+    if wait $run; then
         echo "   passed"
     elif grep -q "===== RESULTS" "$log" && ! grep -q "AssertionError" "$log"; then
         echo "   passed (game killed while closing the world)"

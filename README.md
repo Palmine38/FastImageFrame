@@ -4,8 +4,7 @@ The best mod to pair with [ImageFrame Client mod](https://modrinth.com/mod/image
 
 DM me here on [Discord](https://discord.com/users/852481562288062504) if you encounter any issues with the mod, or if you have suggestions.
 
-![Low and stuttering FPS (Fabulously Optimized base modpack) on a wall of image frames.](https://cdn.modrinth.com/data/cached_images/464e43e14fe40e5798838737e39eefcd8ce50ebd.png)
-![Fabulously Optimized + Fast ImageFrames: the FPS nearly quadrupled while being much more stable.](https://cdn.modrinth.com/data/cached_images/52ff087cc205d94c6d1b328a562174bf1ce647f1.png)
+![64x36 wall of item frames and image frames: Vanilla 25 FPS, Fabulously Optimized 32 FPS, FO + Fast ImageFrames 677 FPS; with ImageFrame Client: 15, 15 and 232 FPS.](https://files.catbox.moe/mb8dgv.png)
 **Item frames and map walls, rendered up to 50 times faster, same look as vanilla.**
 
 Fast ImageFrames is a client-side Fabric mod. Big map art walls, ImageFrame servers and shops full of item frames stop
@@ -31,6 +30,12 @@ vanilla screenshots.
   clocks...) are baked too. Since 1.8.0 an item taken out of a frame or replaced disappears at once (it stayed visible
   for up to 3 ticks). Since 1.9.0 also on 26.1 to 26.3, where Minecraft rewrote item rendering: 400 item frames on
   26.3, 165 FPS vanilla, 1306 FPS baked.
+- **Patterned shields and banners** (1.10.1): on a wall of enchanted shields with banner patterns, a whole column
+  could be drawn as flat purple shapes, without their patterns. The patterns were copied each frame while the rest of
+  the shield was drawn from video memory, and the two did not land at exactly the same depth. The layers of an item
+  now keep their order and always take the same path, and banner patterns are drawn from video memory too. Heavy items
+  are now as fast as a plain block: 576 frames on 26.3, patterned enchanted shields 117 FPS vanilla, 290 FPS with
+  1.9.0, 1670 FPS now; patterned banners 138 to 1690, enchanted swords 148 to 1715, tridents 148 to 1705.
 - **Lighter frame model**: the edges between two frames and the back of the frames are not drawn when they can't be
   seen. Resource packs that change the frame (invisible frames...) are respected.
 - **Hidden frames are skipped**: frames behind blocks are not drawn, baked or not, using the game's (or Sodium's)

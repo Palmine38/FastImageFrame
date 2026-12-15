@@ -15,8 +15,8 @@ import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
 
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.IdentityHashMap;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -103,8 +103,8 @@ final class SectionMesh {
 
     private static final int UPLOAD_BUDGET = 1 << 18;
     private static final ByteBufferBuilder SCRATCH = new ByteBufferBuilder(1 << 20);
-    private static final Reference2ObjectOpenHashMap<RenderType, Batch> MAIN_BATCHES = new Reference2ObjectOpenHashMap<>();
-    private static final Reference2ObjectOpenHashMap<RenderType, Batch> SHADOW_BATCHES = new Reference2ObjectOpenHashMap<>();
+    private static final Map<BatchKey, Batch> MAIN_BATCHES = new HashMap<>();
+    private static final Map<BatchKey, Batch> SHADOW_BATCHES = new HashMap<>();
     private static final Reference2ObjectOpenHashMap<RenderType, Boolean> SUPPORTED = new Reference2ObjectOpenHashMap<>();
     private static final List<Batch> MAIN = new ArrayList<>();
     private static final List<Batch> SHADOW = new ArrayList<>();
@@ -117,15 +117,19 @@ final class SectionMesh {
     private static boolean broken;
 
     //#if MC >= 1.21.5
-    private record Part(RenderType type, GpuBuffer vertices, GpuBuffer indices, IndexType indexType, int indexCount, int back, int[] ids) {
+    private record Part(RenderType type, GpuBuffer vertices, GpuBuffer indices, IndexType indexType, int indexCount, int back, int[] ids, BatchKey key) {
     }
     //#else
-    private record Part(RenderType type, VertexBuffer buffer, int back, int[] ids) {
+    private record Part(RenderType type, VertexBuffer buffer, int back, int[] ids, BatchKey key) {
     }
     //#endif
 
+    private record BatchKey(RenderType type, int order) {
+    }
+
     private static final class Batch {
         final RenderType type;
+        final int order;
         final List<Part> parts = new ArrayList<>();
         final List<Matrix4f> poses = new ArrayList<>();
         boolean queued;
@@ -136,14 +140,15 @@ final class SectionMesh {
         IndexType sequentialType;
         //#endif
 
-        Batch(RenderType type) {
-            this.type = type;
+        Batch(BatchKey key) {
+            this.type = key.type();
+            this.order = key.order();
         }
     }
 
     private final List<Part> parts = new ArrayList<>();
     private final List<Runnable> buffers = new ArrayList<>();
-    private final Set<RenderType> types = Collections.newSetFromMap(new IdentityHashMap<>());
+    private final Set<BakedFrames.Layer> types = new HashSet<>();
     private int backs;
     private int version = -1;
     private boolean iris;
@@ -276,15 +281,15 @@ final class SectionMesh {
             for (Map.Entry<BakedFrames.Layer, VertexRecorder> layer : layers.entrySet()) {
                 RenderType type = layer.getKey().type();
                 RenderType target = shaders ? target(type) : type;
-                if (supported(target, shaders)) {
+                if (!layer.getKey().cpu() && supported(target, shaders)) {
                     int[] ids = shaders ? new int[] {layer.getKey().entity(), layer.getKey().blockEntity(), layer.getKey().item()} : null;
-                    upload(target, layer.getValue(), -1, ids, ox, oy, oz);
-                    types.add(type);
+                    upload(target, layer.getValue(), -1, ids, layer.getKey().order(), ox, oy, oz);
+                    types.add(layer.getKey());
                 }
             }
             for (int i = 0; i < backRecorders.length; i++) {
                 if (backRecorders[i] != null && supported(FifLayers.FRAME_LAYER, shaders)) {
-                    upload(FifLayers.FRAME_LAYER, backRecorders[i], i, shaders ? new int[] {backEntities[i], 0, 0} : null, ox, oy, oz);
+                    upload(FifLayers.FRAME_LAYER, backRecorders[i], i, shaders ? new int[] {backEntities[i], 0, 0} : null, 0, ox, oy, oz);
                     backs |= 1 << i;
                 }
             }
@@ -306,6 +311,15 @@ final class SectionMesh {
         //#endif
     }
 
+    static boolean gpuCapable(RenderType type) {
+        boolean shaders = Shaders.active();
+        return supported(shaders ? target(type) : type, shaders);
+    }
+
+    private static boolean unordered(RenderType type) {
+        return type.sortOnUpload() && type.toString().contains("banner_pattern");
+    }
+
     private static boolean supported(RenderType type, boolean shaders) {
         if (shaders) {
             //#if MC >= 1.21.6 && MC < 1.21.11
@@ -323,7 +337,7 @@ final class SectionMesh {
     }
 
     private static boolean check(RenderType type) {
-        if (type.sortOnUpload()) {
+        if (type.sortOnUpload() && !unordered(type)) {
             return false;
         }
         //#if MC >= 26.4
@@ -362,7 +376,7 @@ final class SectionMesh {
         //#endif
     }
 
-    private void upload(RenderType type, VertexRecorder recorder, int back, int[] ids, float ox, float oy, float oz) {
+    private void upload(RenderType type, VertexRecorder recorder, int back, int[] ids, int order, float ox, float oy, float oz) {
         if (recorder.data.isEmpty()) {
             return;
         }
@@ -394,7 +408,7 @@ final class SectionMesh {
                 //#endif
                 buffers.add(indices::close);
             }
-            parts.add(new Part(type, vertices, indices, mesh.drawState().indexType(), mesh.drawState().indexCount(), back, ids));
+            parts.add(new Part(type, vertices, indices, mesh.drawState().indexType(), mesh.drawState().indexCount(), back, ids, new BatchKey(type, order)));
         }
         //#else
         VertexBuffer buffer = new VertexBuffer(BufferUsage.STATIC_WRITE);
@@ -402,12 +416,12 @@ final class SectionMesh {
         buffer.bind();
         buffer.upload(mesh);
         VertexBuffer.unbind();
-        parts.add(new Part(type, buffer, back, ids));
+        parts.add(new Part(type, buffer, back, ids, new BatchKey(type, order)));
         //#endif
     }
 
-    boolean has(RenderType type) {
-        return types.contains(type);
+    boolean has(BakedFrames.Layer layer) {
+        return types.contains(layer);
     }
 
     boolean hasBack(int back) {
@@ -428,12 +442,17 @@ final class SectionMesh {
             if (part.back >= 0 && (visibleBacks & 1 << part.back) == 0) {
                 continue;
             }
-            Batch batch = (shadow ? SHADOW_BATCHES : MAIN_BATCHES).computeIfAbsent(part.type, Batch::new);
+            Batch batch = (shadow ? SHADOW_BATCHES : MAIN_BATCHES).computeIfAbsent(part.key, Batch::new);
             batch.parts.add(part);
             batch.poses.add(pose);
             if (!batch.queued) {
                 batch.queued = true;
-                (shadow ? SHADOW : MAIN).add(batch);
+                List<Batch> queued = shadow ? SHADOW : MAIN;
+                int at = queued.size();
+                while (at > 0 && queued.get(at - 1).order > batch.order) {
+                    at--;
+                }
+                queued.add(at, batch);
             }
         }
     }

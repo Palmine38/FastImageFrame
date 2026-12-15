@@ -10,3 +10,5 @@ test-jars/
 .vscode/
 __pycache__/
 README_long.md
+
+doc/

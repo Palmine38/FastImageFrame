@@ -103,6 +103,14 @@ public final class VertexRecorder implements VertexConsumer {
         return this;
     }
 
+    public void moveFrom(VertexRecorder source, int start) {
+        data.addElements(data.size(), source.data.elements(), start, source.data.size() - start);
+        vertex = data.size() - STRIDE;
+        packed = null;
+        normals |= source.normals;
+        source.truncate(start);
+    }
+
     public int append(float[] vertices) {
         int start = data.size();
         data.addElements(start, vertices);

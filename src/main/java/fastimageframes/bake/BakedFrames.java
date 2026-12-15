@@ -48,6 +48,7 @@ import net.minecraft.client.renderer.block.ModelBlockRenderer;
 import net.minecraft.client.renderer.block.model.BlockStateModel;
 //#endif
 //#if MC >= 1.21.9
+import net.minecraft.client.renderer.OrderedSubmitNodeCollector;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.entity.state.EntityRenderState;
 import java.lang.reflect.InvocationHandler;
@@ -155,7 +156,60 @@ public final class BakedFrames {
         }
     }
 
-    record Layer(RenderType type, int entity, int blockEntity, int item) {
+    record Layer(RenderType type, int entity, int blockEntity, int item, int order, boolean cpu) {
+    }
+
+    private static VertexRecorder layer(Section section, Layer key) {
+        VertexRecorder recorder = section.layers.get(key);
+        if (recorder != null) {
+            return recorder;
+        }
+        recorder = recorder(key);
+        boolean sorted = true;
+        for (Layer other : section.layers.keySet()) {
+            sorted &= other.order() <= key.order();
+        }
+        section.layers.put(key, recorder);
+        if (!sorted) {
+            List<Layer> keys = new ArrayList<>(section.layers.keySet());
+            keys.sort(java.util.Comparator.comparingInt(Layer::order));
+            List<VertexRecorder> values = new ArrayList<>(keys.size());
+            for (Layer layer : keys) {
+                values.add(section.layers.get(layer));
+            }
+            section.layers.clear();
+            for (int i = 0; i < keys.size(); i++) {
+                section.layers.put(keys.get(i), values.get(i));
+            }
+        }
+        return recorder;
+    }
+
+    private void split(Section section, Layer[] types, int[] sizes) {
+        boolean cpu = false;
+        int grown = 0;
+        for (Map.Entry<Layer, VertexRecorder> layer : section.layers.entrySet()) {
+            int index = indexOf(types, layer.getKey());
+            if (layer.getValue().data.size() > (index < 0 ? 0 : sizes[index]) && coupled(layer.getKey())) {
+                grown++;
+                cpu |= layer.getKey().cpu() || !SectionMesh.gpuCapable(layer.getKey().type());
+            }
+        }
+        if (!cpu || grown < 2) {
+            return;
+        }
+        for (Layer key : new ArrayList<>(section.layers.keySet())) {
+            VertexRecorder source = section.layers.get(key);
+            int index = indexOf(types, key);
+            int start = index < 0 ? 0 : sizes[index];
+            if (!key.cpu() && coupled(key) && source.data.size() > start && SectionMesh.gpuCapable(key.type())) {
+                layer(section, new Layer(key.type(), key.entity(), key.blockEntity(), key.item(), key.order(), true)).moveFrom(source, start);
+            }
+        }
+    }
+
+    private static boolean coupled(Layer layer) {
+        return layer.type() != FifLayers.FRAME_LAYER && !MapAtlas.INSTANCE.isAtlasLayer(layer.type());
     }
 
     private static final class Span {
@@ -260,6 +314,7 @@ public final class BakedFrames {
     private boolean shaders;
     private Object idMaps;
     private int recordingEntity;
+    private int recordingOrder;
     private int relit;
     private int bakes;
 
@@ -594,7 +649,7 @@ public final class BakedFrames {
         if (quad == null || signature == NOT_BAKEABLE) {
             return false;
         }
-        quad.show(section.layers.computeIfAbsent(new Layer(lastSlot.layer(), quad.layer.entity(), quad.layer.blockEntity(), quad.layer.item()), BakedFrames::recorder), lastSlot);
+        quad.show(layer(section, new Layer(lastSlot.layer(), quad.layer.entity(), quad.layer.blockEntity(), quad.layer.item(), 0, false)), lastSlot);
         section.version++;
         bakeable.fif$setSignature(signature);
         return true;
@@ -913,8 +968,9 @@ public final class BakedFrames {
             return probes.computeIfAbsent(type, t -> new VertexRecorder());
         }
         if (recordingItems || type == FifLayers.FRAME_LAYER || MapAtlas.INSTANCE.isAtlasLayer(type) || decorationLayers.contains(type)) {
-            Layer layer = shaders ? new Layer(type, recordingEntity, IrisCompat.currentBlockEntity(), IrisCompat.currentItem()) : new Layer(type, 0, 0, 0);
-            return baked.layers.computeIfAbsent(layer, BakedFrames::recorder);
+            Layer layer = shaders ? new Layer(type, recordingEntity, IrisCompat.currentBlockEntity(), IrisCompat.currentItem(), recordingOrder, false)
+                    : new Layer(type, 0, 0, 0, recordingOrder, false);
+            return layer(baked, layer);
         }
         rejected = true;
         lastRejection = "layer " + type;
@@ -1001,6 +1057,7 @@ public final class BakedFrames {
                     }
                     section.backPlanes[facing] = backPlane;
                 } else {
+                    split(section, types, sizes);
                     MapQuad quad = captureQuad(section, types, sizes);
                     if (quad != null) {
                         section.quads.put(frame, quad);
@@ -1227,8 +1284,26 @@ public final class BakedFrames {
     }
 
     //#if MC >= 1.21.9
-    private final SubmitNodeCollector collector = (SubmitNodeCollector) Proxy.newProxyInstance(BakedFrames.class.getClassLoader(),
-            new Class<?>[] {SubmitNodeCollector.class}, recordingHandler());
+    private final InvocationHandler handler = recordingHandler();
+    private final List<SubmitNodeCollector> ordered = new ArrayList<>();
+    private final SubmitNodeCollector collector = ordered(0);
+
+    private SubmitNodeCollector ordered(int order) {
+        while (ordered.size() <= order) {
+            int level = ordered.size();
+            ordered.add((SubmitNodeCollector) Proxy.newProxyInstance(BakedFrames.class.getClassLoader(), new Class<?>[] {SubmitNodeCollector.class},
+                    (proxy, method, args) -> {
+                        int previous = recordingOrder;
+                        recordingOrder = level;
+                        try {
+                            return handler.invoke(proxy, method, args);
+                        } finally {
+                            recordingOrder = previous;
+                        }
+                    }));
+        }
+        return ordered.get(order);
+    }
 
     //#if MC < 26.1
     private final MultiBufferSource recorder = type -> {
@@ -1253,7 +1328,7 @@ public final class BakedFrames {
             }
             //#endif
             return switch (method.getName()) {
-            case "order" -> proxy;
+            case "order" -> ordered(Math.max(0, (int) args[0]));
             case "submitCustomGeometry" -> {
                 VertexRecorder recorder = layerFor((RenderType) args[1]);
                 if (recorder != null) {
@@ -1534,6 +1609,10 @@ public final class BakedFrames {
         dispatcher.submit(state, cameraState, state.x - section.originX, state.y - section.originY, state.z - section.originZ, poseStack, collector);
     }
 
+    private static OrderedSubmitNodeCollector target(SubmitNodeCollector out, Layer layer) {
+        return layer.order() == 0 ? out : out.order(layer.order());
+    }
+
     public void submit(SubmitNodeCollector out, PoseStack poseStack) {
         if (!replayable()) {
             return;
@@ -1555,9 +1634,9 @@ public final class BakedFrames {
             SectionMesh mesh = gpu ? mesh(section, camera) : null;
             for (Map.Entry<Layer, VertexRecorder> layer : section.layers.entrySet()) {
                 VertexRecorder recorder = layer.getValue();
-                if (!recorder.data.isEmpty() && (mesh == null || !mesh.has(layer.getKey().type()))) {
+                if (!recorder.data.isEmpty() && (mesh == null || !mesh.has(layer.getKey()))) {
                     ids(layer.getKey());
-                    out.submitCustomGeometry(poseStack, layer.getKey().type(), (pose, consumer) -> recorder.replay(consumer, ox, oy, oz));
+                    target(out, layer.getKey()).submitCustomGeometry(poseStack, layer.getKey().type(), (pose, consumer) -> recorder.replay(consumer, ox, oy, oz));
                 }
             }
             int visibleBacks = 0;
@@ -1645,9 +1724,10 @@ public final class BakedFrames {
         SectionMesh mesh = SectionMesh.usable() && section.mesh != null && section.mesh.built(section.version) ? section.mesh : null;
         for (Map.Entry<Layer, VertexRecorder> layer : section.layers.entrySet()) {
             VertexRecorder recorder = layer.getValue();
-            if (!recorder.data.isEmpty() && (mesh == null || !mesh.has(layer.getKey().type()))) {
+            if (!recorder.data.isEmpty() && (mesh == null || !mesh.has(layer.getKey()))) {
                 ids(layer.getKey());
-                out.submitCustomGeometry(poseStack, layer.getKey().type(), (pose, consumer) -> recorder.replay(consumer, pose.pose(), pose.normal(), ox, oy, oz));
+                target(out, layer.getKey()).submitCustomGeometry(poseStack, layer.getKey().type(),
+                        (pose, consumer) -> recorder.replay(consumer, pose.pose(), pose.normal(), ox, oy, oz));
             }
         }
         int backs = 0;
@@ -1698,7 +1778,7 @@ public final class BakedFrames {
             float oz = (float) (section.originZ - camera.z);
             SectionMesh mesh = gpu ? mesh(section, camera) : null;
             for (Map.Entry<Layer, VertexRecorder> layer : section.layers.entrySet()) {
-                if (!layer.getValue().data.isEmpty() && (mesh == null || !mesh.has(layer.getKey().type()))) {
+                if (!layer.getValue().data.isEmpty() && (mesh == null || !mesh.has(layer.getKey()))) {
                     ids(layer.getKey());
                     VertexConsumer consumer = buffers.getBuffer(type(layer.getKey().type()));
                     layer.getValue().replay(consumer, ox, oy, oz);
@@ -1740,7 +1820,7 @@ public final class BakedFrames {
         PoseStack.Pose pose = poseStack.last();
         SectionMesh mesh = SectionMesh.usable() && section.mesh != null && section.mesh.built(section.version) ? section.mesh : null;
         for (Map.Entry<Layer, VertexRecorder> layer : section.layers.entrySet()) {
-            if (!layer.getValue().data.isEmpty() && (mesh == null || !mesh.has(layer.getKey().type()))) {
+            if (!layer.getValue().data.isEmpty() && (mesh == null || !mesh.has(layer.getKey()))) {
                 ids(layer.getKey());
                 layer.getValue().replay(buffers.getBuffer(type(layer.getKey().type())), pose.pose(), pose.normal(), ox, oy, oz);
             }
