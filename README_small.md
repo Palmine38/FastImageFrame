@@ -12,7 +12,7 @@ and ImmediatelyFast.
 
 DM me here on [Discord](https://discord.com/users/852481562288062504) if you encounter any issues with the mod, or if you have suggestions.
 
-![64x36 wall of item frames and image frames: Vanilla 25 FPS, Fabulously Optimized 32 FPS, FO + Fast ImageFrames 677 FPS; with ImageFrame Client: 15, 15 and 232 FPS.](https://files.catbox.moe/mb8dgv.png)
+![64x36 wall on Minecraft 26.3 with Fast ImageFrames 1.10.1. Enchanted shields: Vanilla 26 FPS, Fabulously Optimized 34 FPS, FO + Fast ImageFrames 835 FPS. 1080p images with ImageFrame Client: 13, 17 and 938 FPS.](https://raw.githubusercontent.com/Palmine38/FastImageFrame/main/images/showcase-landscape.png)
 
 ## What it does
 
