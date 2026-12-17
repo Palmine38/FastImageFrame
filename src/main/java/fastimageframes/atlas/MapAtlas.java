@@ -7,11 +7,13 @@ import fastimageframes.ifc.IfcLink;
 import fastimageframes.mixin.TextureManagerAccessor;
 import fastimageframes.render.FifLayers;
 import fastimageframes.render.MipmappedTexture;
+import it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntSet;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
@@ -32,6 +34,7 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
 
 public final class MapAtlas {
 
@@ -70,6 +73,18 @@ public final class MapAtlas {
         }
     }
 
+    private static final long RETIRE_NANOS = 2_000_000_000L;
+
+    private static final class SharedSlot {
+        final Slot slot;
+        int size;
+        int refs;
+
+        SharedSlot(Slot slot) {
+            this.slot = slot;
+        }
+    }
+
     public static final class Slot {
         final Page page;
         final int index;
@@ -104,6 +119,11 @@ public final class MapAtlas {
     private final IntSet overrides = new IntOpenHashSet();
     private final Int2ObjectMap<NativeImage> pendingOverrides = new Int2ObjectOpenHashMap<>();
     private final IntSet transparentMaps = new IntOpenHashSet();
+    private final Long2ObjectOpenHashMap<SharedSlot> shared = new Long2ObjectOpenHashMap<>();
+    private final Int2LongOpenHashMap linked = new Int2LongOpenHashMap();
+    private final ConcurrentHashMap<Long, Integer> sharedSizes = new ConcurrentHashMap<>();
+    private final List<Slot> retired = new ArrayList<>();
+    private final it.unimi.dsi.fastutil.longs.LongArrayList retiredAt = new it.unimi.dsi.fastutil.longs.LongArrayList();
     private NativeImage scratch;
     private NativeImage[] mipScratch;
     private NativeImage colorImage;
@@ -173,6 +193,15 @@ public final class MapAtlas {
     }
 
     public Slot getSlot(Identifier texture) {
+        if (!linked.isEmpty()) {
+            int linkedId = parseMapId(texture);
+            if (linkedId >= 0 && linked.containsKey(linkedId)) {
+                SharedSlot share = shared.get(linked.get(linkedId));
+                if (share != null) {
+                    return share.slot;
+                }
+            }
+        }
         Slot slot = slots.get(texture);
         if (slot != null) {
             return slot;
@@ -261,12 +290,100 @@ public final class MapAtlas {
         }
     }
 
+    public void setSharedOverride(int mapId, long content, NativeImage image, int size) {
+        SharedSlot share = shared.get(content);
+        if (share == null) {
+            share = new SharedSlot(allocate());
+            shared.put(content, share);
+        }
+        if (size >= share.size) {
+            write(share.slot, image);
+            share.size = size;
+            sharedSizes.put(content, size);
+        }
+        link(mapId, content, share);
+    }
+
+    public boolean linkShared(int mapId, long content, int minSize) {
+        SharedSlot share = shared.get(content);
+        if (share == null || share.size < minSize) {
+            return false;
+        }
+        link(mapId, content, share);
+        return true;
+    }
+
+    public int sharedSize(long content) {
+        Integer size = sharedSizes.get(content);
+        return size == null ? 0 : size;
+    }
+
+    public int sharedSlotCount() {
+        return shared.size();
+    }
+
+    private void link(int mapId, long content, SharedSlot share) {
+        overrides.add(mapId);
+        if (linked.containsKey(mapId)) {
+            if (linked.get(mapId) == content) {
+                return;
+            }
+            unlink(mapId);
+        } else {
+            NativeImage pending = pendingOverrides.remove(mapId);
+            if (pending != null) {
+                pending.close();
+            }
+            Slot own = slots.remove(mapTextureId(mapId));
+            if (own != null) {
+                retire(own);
+            }
+        }
+        linked.put(mapId, content);
+        share.refs++;
+    }
+
+    private void unlink(int mapId) {
+        long content = linked.remove(mapId);
+        SharedSlot share = shared.get(content);
+        if (share != null && --share.refs <= 0) {
+            shared.remove(content);
+            sharedSizes.remove(content);
+            retire(share.slot);
+        }
+    }
+
+    private void retire(Slot slot) {
+        retired.add(slot);
+        retiredAt.add(System.nanoTime());
+    }
+
+    private void freeRetired() {
+        long now = System.nanoTime();
+        int kept = 0;
+        for (int i = 0; i < retired.size(); i++) {
+            Slot slot = retired.get(i);
+            if (now - retiredAt.getLong(i) > RETIRE_NANOS) {
+                slot.page.freeSlots.add(slot.index);
+            } else {
+                retired.set(kept, slot);
+                retiredAt.set(kept++, retiredAt.getLong(i));
+            }
+        }
+        retired.subList(kept, retired.size()).clear();
+        retiredAt.removeElements(kept, retiredAt.size());
+    }
+
     public boolean hasOverride(int mapId) {
         return overrides.contains(mapId);
     }
 
     public void clearOverride(int mapId) {
         if (!overrides.remove(mapId)) {
+            return;
+        }
+        if (linked.containsKey(mapId)) {
+            unlink(mapId);
             return;
         }
         NativeImage pending = pendingOverrides.remove(mapId);
@@ -311,11 +428,19 @@ public final class MapAtlas {
             image.close();
         }
         pendingOverrides.clear();
+        shared.clear();
+        linked.clear();
+        sharedSizes.clear();
+        retired.clear();
+        retiredAt.clear();
         pageSize = FifConfig.atlasSize.getPixels();
         generation++;
     }
 
     private Slot allocate() {
+        if (!retired.isEmpty()) {
+            freeRetired();
+        }
         for (Page page : pages) {
             if (!page.freeSlots.isEmpty()) {
                 return new Slot(page, page.freeSlots.removeInt(page.freeSlots.size() - 1));

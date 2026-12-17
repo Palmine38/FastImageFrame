@@ -32,7 +32,7 @@ import java.util.Set;
 public class FastImageFrames implements ClientModInitializer {
 
     public static final String MOD_ID = "fastimageframes";
-    public static final Logger LOGGER = LoggerFactory.getLogger("Fast ImageFrames");
+    public static final Logger LOGGER = LoggerFactory.getLogger("Fast FrameRate");
 
     private static final Set<String> HEAD_SETTINGS = Set.of("headsEnabled", "headAtlas", "headBatching", "headSkinCache", "headBake",
             "headDistanceCulling", "headDistance", "headOcclusion");

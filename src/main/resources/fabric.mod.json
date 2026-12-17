@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "id": "fastimageframes",
   "version": "${version}",
-  "name": "Fast ImageFrames",
-  "description": "Client-side only. Makes item frames and map walls (ImageFrame, map art) much cheaper to render, with no visual difference. Works with ImageFrame Client, Sodium and Iris.",
+  "name": "Fast FrameRate",
+  "description": "Massively boosts FPS on item frames and map walls. Optimizes and renders HD images for the ImageFrame plugin. Formerly Fast ImageFrames.",
   "authors": [
     "Palmine38"
   ],

@@ -6,17 +6,21 @@ import fastimageframes.FifConfig;
 import fastimageframes.atlas.MapAtlas;
 import fastimageframes.render.MipmappedTexture;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import net.minecraft.client.Minecraft;
 import net.minecraft.resources.Identifier;
 
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
+import java.util.zip.CRC32;
+import java.util.zip.CRC32C;
 
 public final class HdMaps {
 
@@ -28,18 +32,29 @@ public final class HdMaps {
     private static final long UPLOAD_PIXEL_BUDGET_PER_TICK = 4L * 1024L * 1024L;
     private static final long MB = 1024L * 1024L;
 
+    private static final class SharedTexture {
+        final long content;
+        final Identifier id;
+        HdMapTexture texture;
+        int size;
+        int refs;
+
+        SharedTexture(long content) {
+            this.content = content;
+            this.id = Identifier.fromNamespaceAndPath("fastimageframes", "hd_image/" + Long.toHexString(content));
+        }
+    }
+
     private static final class Entry {
         final int mapId;
-        final Identifier textureId;
-        final String textureLabel;
 
         Supplier<byte[]> png;
         long version;
         boolean sourceMissing;
         long failedVersion = -1;
 
-        HdMapTexture texture;
-        int textureSize;
+        SharedTexture texture;
+        long content;
         int nativeSize;
         boolean needsRefresh = true;
         long downgradeSinceTick = -1;
@@ -60,13 +75,11 @@ public final class HdMaps {
 
         Entry(int mapId) {
             this.mapId = mapId;
-            this.textureId = Identifier.fromNamespaceAndPath("fastimageframes", "hd_map/" + mapId);
-            this.textureLabel = textureId.toString();
         }
     }
 
     private record DecodeResult(Entry entry, long generation, long version, NativeImage image, NativeImage[] mipmaps, int nativeSize, int size,
-                                boolean missing, Throwable error) {
+                                boolean missing, Throwable error, long content, boolean shared) {
 
         void close() {
             if (image != null) {
@@ -77,6 +90,8 @@ public final class HdMaps {
     }
 
     private final Int2ObjectOpenHashMap<Entry> entries = new Int2ObjectOpenHashMap<>();
+    private final Long2ObjectOpenHashMap<SharedTexture> textures = new Long2ObjectOpenHashMap<>();
+    private final ConcurrentHashMap<Long, Integer> textureSizes = new ConcurrentHashMap<>();
     private final ConcurrentLinkedQueue<DecodeResult> decoded = new ConcurrentLinkedQueue<>();
     private final List<Entry> decodeCandidates = new ArrayList<>();
     private final List<Entry> evictionCandidates = new ArrayList<>();
@@ -105,6 +120,7 @@ public final class HdMaps {
         if (changed) {
             cancelDecode(entry);
             entry.needsRefresh = true;
+            entry.content = 0;
         }
     }
 
@@ -141,12 +157,16 @@ public final class HdMaps {
         if (!HdLod.inWorld()) {
             entry.guiUsedTick = tick;
         }
-        return entry.texture != null ? entry.textureId : null;
+        return entry.texture != null ? entry.texture.id : null;
     }
 
     public Identifier loadedTexture(int mapId) {
         Entry entry = entries.get(mapId);
-        return entry != null && entry.texture != null && FifConfig.hdActive() ? entry.textureId : null;
+        return entry != null && entry.texture != null && FifConfig.hdActive() ? entry.texture.id : null;
+    }
+
+    public int sharedTextureCount() {
+        return textures.size();
     }
 
     public int getTextureSize(int mapId) {
@@ -154,7 +174,7 @@ public final class HdMaps {
         if (entry == null) {
             return 0;
         }
-        return entry.texture != null ? entry.textureSize : isAtlasCurrent(entry) ? entry.atlasSize : 0;
+        return entry.texture != null ? entry.texture.size : isAtlasCurrent(entry) ? entry.atlasSize : 0;
     }
 
     public boolean isInAtlas(int mapId) {
@@ -167,7 +187,7 @@ public final class HdMaps {
         if (entry == null) {
             return "no source";
         }
-        return "source v" + entry.version + (entry.sourceMissing ? " missing" : "") + ", texture " + entry.textureSize
+        return "source v" + entry.version + (entry.sourceMissing ? " missing" : "") + ", texture " + (entry.texture == null ? 0 : entry.texture.size)
                 + ", atlas " + (isAtlasCurrent(entry) ? entry.atlasSize : 0) + ", native " + entry.nativeSize + ", needed " + entry.needed;
     }
 
@@ -241,13 +261,13 @@ public final class HdMaps {
         int desired = HdLod.levelSize(entry.nativeSize, entry.needed, minRes);
         if (desired <= MapAtlas.TILE && atlasAllowed(entry)) {
             if (entry.texture == null) {
-                if (desired > entry.atlasSize) {
+                if (desired > entry.atlasSize && !linkAtlas(entry, desired)) {
                     decodeCandidates.add(entry);
                 }
                 return;
             }
-            if (entry.textureSize <= MapAtlas.TILE || shouldShrink(entry, minRes, entry.textureSize)) {
-                if (atlasCurrent && entry.atlasSize >= desired) {
+            if (entry.texture.size <= MapAtlas.TILE || shouldShrink(entry, minRes, entry.texture.size)) {
+                if (atlasCurrent && entry.atlasSize >= desired || linkAtlas(entry, desired)) {
                     releaseTexture(entry);
                 } else {
                     decodeCandidates.add(entry);
@@ -256,14 +276,19 @@ public final class HdMaps {
             return;
         }
         if (entry.texture == null) {
-            decodeCandidates.add(entry);
+            if (!linkTexture(entry, desired)) {
+                decodeCandidates.add(entry);
+            }
             return;
         }
-        if (desired > entry.textureSize) {
+        int size = entry.texture.size;
+        if (desired > size) {
             entry.downgradeSinceTick = -1;
-            decodeCandidates.add(entry);
-        } else if (desired < entry.textureSize) {
-            if (shouldShrink(entry, minRes, entry.textureSize)) {
+            if (!linkTexture(entry, desired)) {
+                decodeCandidates.add(entry);
+            }
+        } else if (desired < size) {
+            if (entry.texture.refs == 1 && shouldShrink(entry, minRes, size)) {
                 decodeCandidates.add(entry);
             }
         } else {
@@ -285,6 +310,37 @@ public final class HdMaps {
         return tick - entry.downgradeSinceTick >= delay;
     }
 
+    private boolean linkAtlas(Entry entry, int desired) {
+        if (entry.content == 0 || entry.needsRefresh || !MapAtlas.INSTANCE.linkShared(entry.mapId, entry.content, desired)) {
+            return false;
+        }
+        entry.inAtlas = true;
+        entry.atlasSize = MapAtlas.INSTANCE.sharedSize(entry.content);
+        entry.atlasVersion = entry.version;
+        return true;
+    }
+
+    private boolean linkTexture(Entry entry, int desired) {
+        if (entry.content == 0 || entry.needsRefresh) {
+            return false;
+        }
+        SharedTexture shared = textures.get(entry.content);
+        if (shared == null || shared.texture == null || shared.size < desired) {
+            return false;
+        }
+        useTexture(entry, shared);
+        return true;
+    }
+
+    private void useTexture(Entry entry, SharedTexture shared) {
+        if (entry.texture == shared) {
+            return;
+        }
+        releaseTexture(entry);
+        shared.refs++;
+        entry.texture = shared;
+    }
+
     private boolean atlasAllowed(Entry entry) {
         return tick - entry.guiUsedTick > GUI_ATLAS_DELAY_TICKS && FifConfig.atlasActive();
     }
@@ -301,7 +357,7 @@ public final class HdMaps {
             int threads = Math.max(1, Math.min(3, Runtime.getRuntime().availableProcessors() / 4));
             AtomicInteger counter = new AtomicInteger();
             decoder = Executors.newFixedThreadPool(threads, r -> {
-                Thread thread = new Thread(r, "FastImageFrames-HD-Decoder-" + counter.incrementAndGet());
+                Thread thread = new Thread(r, "FastFrameRate-HD-Decoder-" + counter.incrementAndGet());
                 thread.setDaemon(true);
                 thread.setPriority(Thread.NORM_PRIORITY - 1);
                 return thread;
@@ -321,17 +377,27 @@ public final class HdMaps {
             entry.decoding = true;
             decodeJobs++;
             int smooth = FifConfig.smoothLevels();
-            decoder.execute(() -> decoded.add(decode(entry, generation, version, png, needed, minRes, smooth)));
+            boolean atlas = atlasAllowed(entry);
+            decoder.execute(() -> decoded.add(decode(entry, generation, version, png, needed, minRes, smooth, atlas)));
         }
         decodeCandidates.clear();
     }
 
-    private static DecodeResult decode(Entry entry, long generation, long version, Supplier<byte[]> png, int needed, int minRes, int smooth) {
+    private DecodeResult decode(Entry entry, long generation, long version, Supplier<byte[]> png, int needed, int minRes, int smooth, boolean atlas) {
         NativeImage image = null;
         try {
             byte[] bytes = png.get();
             if (bytes == null) {
-                return new DecodeResult(entry, generation, version, null, null, 0, 0, true, null);
+                return new DecodeResult(entry, generation, version, null, null, 0, 0, true, null, 0, false);
+            }
+            long content = contentKey(bytes);
+            int headerSize = pngSize(bytes);
+            if (headerSize > 0) {
+                int wanted = HdLod.levelSize(headerSize, needed, minRes);
+                int resident = wanted <= MapAtlas.TILE && atlas ? MapAtlas.INSTANCE.sharedSize(content) : textureSizes.getOrDefault(content, 0);
+                if (resident >= wanted) {
+                    return new DecodeResult(entry, generation, version, null, null, headerSize, wanted, false, null, content, true);
+                }
             }
             image = NativeImage.read(bytes);
             int width = image.getWidth();
@@ -347,13 +413,32 @@ public final class HdMaps {
             }
             NativeImage[] mipmaps = smooth > 0 && size > MapAtlas.TILE
                     ? MipmappedTexture.mipmaps(image, MipmappedTexture.levelsFor(image.getWidth(), image.getHeight(), MapAtlas.TILE >> smooth)) : null;
-            return new DecodeResult(entry, generation, version, image, mipmaps, nativeSize, size, false, null);
+            return new DecodeResult(entry, generation, version, image, mipmaps, nativeSize, size, false, null, content, false);
         } catch (Throwable e) {
             if (image != null) {
                 image.close();
             }
-            return new DecodeResult(entry, generation, version, null, null, 0, 0, false, e);
+            return new DecodeResult(entry, generation, version, null, null, 0, 0, false, e, 0, false);
         }
+    }
+
+    private static long contentKey(byte[] bytes) {
+        CRC32C castagnoli = new CRC32C();
+        castagnoli.update(bytes, 0, bytes.length);
+        CRC32 crc = new CRC32();
+        crc.update(bytes, 0, bytes.length);
+        long key = (castagnoli.getValue() << 32 | crc.getValue()) ^ (long) bytes.length * 0x9E3779B97F4A7C15L;
+        return key == 0 ? 1 : key;
+    }
+
+    private static int pngSize(byte[] bytes) {
+        if (bytes.length < 24 || (bytes[0] & 0xFF) != 0x89 || bytes[1] != 'P' || bytes[2] != 'N' || bytes[3] != 'G'
+                || bytes[12] != 'I' || bytes[13] != 'H' || bytes[14] != 'D' || bytes[15] != 'R') {
+            return 0;
+        }
+        int width = (bytes[16] & 0xFF) << 24 | (bytes[17] & 0xFF) << 16 | (bytes[18] & 0xFF) << 8 | bytes[19] & 0xFF;
+        int height = (bytes[20] & 0xFF) << 24 | (bytes[21] & 0xFF) << 16 | (bytes[22] & 0xFF) << 8 | bytes[23] & 0xFF;
+        return width > 0 && height > 0 ? Math.max(width, height) : 0;
     }
 
     private void drainDecoded(Minecraft minecraft) {
@@ -381,24 +466,43 @@ public final class HdMaps {
                 continue;
             }
             entry.nativeSize = result.nativeSize();
-            entry.needsRefresh = false;
+            entry.content = result.content();
             entry.downgradeSinceTick = -1;
+            boolean toAtlas = result.size() <= MapAtlas.TILE && atlasAllowed(entry);
+            if (result.shared()) {
+                entry.needsRefresh = false;
+                if (toAtlas ? !linkAtlas(entry, result.size()) : !linkTexture(entry, result.size())) {
+                    entry.needsRefresh = true;
+                    entry.content = 0;
+                } else if (toAtlas) {
+                    releaseTexture(entry);
+                }
+                continue;
+            }
+            entry.needsRefresh = false;
             pixels += (long) result.image().getWidth() * result.image().getHeight();
-            if (result.size() <= MapAtlas.TILE && atlasAllowed(entry)) {
+            if (toAtlas) {
                 try {
-                    MapAtlas.INSTANCE.setOverride(entry.mapId, result.image());
+                    MapAtlas.INSTANCE.setSharedOverride(entry.mapId, result.content(), result.image(), result.size());
                 } finally {
                     result.close();
                 }
                 entry.inAtlas = true;
-                entry.atlasSize = result.size();
+                entry.atlasSize = MapAtlas.INSTANCE.sharedSize(result.content());
                 entry.atlasVersion = result.version();
                 releaseTexture(entry);
                 continue;
             }
+            SharedTexture shared = textures.get(result.content());
+            boolean shrinkOwn = shared != null && shared.refs == 1 && entry.texture == shared && result.size() < shared.size;
+            if (shared != null && shared.texture != null && shared.size >= result.size() && !shrinkOwn) {
+                result.close();
+                useTexture(entry, shared);
+                continue;
+            }
             HdMapTexture texture;
             try {
-                texture = new HdMapTexture(entry.textureLabel, result.image(), result.mipmaps());
+                texture = new HdMapTexture(shared == null ? Long.toHexString(result.content()) : shared.id.toString(), result.image(), result.mipmaps());
                 MipmappedTexture.close(result.mipmaps());
             } catch (Throwable e) {
                 result.close();
@@ -406,12 +510,18 @@ public final class HdMaps {
                 entry.failedVersion = result.version();
                 continue;
             }
-            long previousBytes = entry.texture == null ? 0 : entry.texture.getSizeBytes();
-            MipmappedTexture.register(entry.textureId, texture);
-            MipmappedTexture.replaced(entry.texture);
+            if (shared == null) {
+                shared = new SharedTexture(result.content());
+                textures.put(result.content(), shared);
+            }
+            long previousBytes = shared.texture == null ? 0 : shared.texture.getSizeBytes();
+            MipmappedTexture.register(shared.id, texture);
+            MipmappedTexture.replaced(shared.texture);
             textureBytes += texture.getSizeBytes() - previousBytes;
-            entry.texture = texture;
-            entry.textureSize = result.size();
+            shared.texture = texture;
+            shared.size = result.size();
+            textureSizes.put(shared.content, shared.size);
+            useTexture(entry, shared);
         }
     }
 
@@ -476,14 +586,22 @@ public final class HdMaps {
     }
 
     private void releaseTexture(Entry entry) {
-        if (entry.texture == null) {
+        SharedTexture shared = entry.texture;
+        if (shared == null) {
             return;
         }
-        textureBytes -= entry.texture.getSizeBytes();
-        MipmappedTexture.release(entry.textureId, entry.texture);
         entry.texture = null;
-        entry.textureSize = 0;
         entry.downgradeSinceTick = -1;
+        if (--shared.refs > 0) {
+            return;
+        }
+        textures.remove(shared.content);
+        textureSizes.remove(shared.content);
+        if (shared.texture != null) {
+            textureBytes -= shared.texture.getSizeBytes();
+            MipmappedTexture.release(shared.id, shared.texture);
+            shared.texture = null;
+        }
     }
 
     private void releaseAtlas(Entry entry) {

@@ -1,13 +1,15 @@
-# Fast ImageFrames
+# Fast FrameRate
+*Formerly **Fast ImageFrames**.*
+
 Now available on [Modrinth](https://modrinth.com/mod/fastimageframe)!
 The best mod to pair with [ImageFrame Client mod](https://modrinth.com/mod/imageframeclient), by [LOOHP](https://modrinth.com/user/LOOHP). Also fixes the incompatibility issue between ImageFrame Client and ImmediatelyFast.
 
 DM me here on [Discord](https://discord.com/users/852481562288062504) if you encounter any issues with the mod, or if you have suggestions.
 
-![64x36 wall on Minecraft 26.3 with Fast ImageFrames 1.10.1. Enchanted shields: Vanilla 26 FPS, Fabulously Optimized 34 FPS, FO + Fast ImageFrames 835 FPS. 1080p images with ImageFrame Client: 13, 17 and 938 FPS.](https://raw.githubusercontent.com/Palmine38/FastImageFrame/main/images/showcase-landscape.png)
+![64x36 wall on Minecraft 26.3 with Fast FrameRate 1.10.1. Enchanted shields: Vanilla 26 FPS, Fabulously Optimized 34 FPS, FO + Fast FrameRate 835 FPS. 1080p images with ImageFrame Client: 13, 17 and 938 FPS.](https://raw.githubusercontent.com/Palmine38/FastImageFrame/main/images/showcase-landscape.png)
 **Item frames and map walls, rendered up to 50 times faster, same look as vanilla.**
 
-Fast ImageFrames is a client-side Fabric mod. Big map art walls, ImageFrame servers and shops full of item frames stop
+Fast FrameRate is a client-side Fabric mod. Big map art walls, ImageFrame servers and shops full of item frames stop
 dragging your FPS down. Nothing to install on the server, nothing changes on screen: every feature is checked against
 vanilla screenshots.
 
@@ -54,6 +56,9 @@ vanilla screenshots.
   slab. The outline of each slab is now built from four values prepared once per test axis, with two edges per slab
   instead of eight divisions: same result for every box (checked on 33 million random cases), each test about 1.7
   times faster.
+- **Frame checks spread over frames** (1.10.3): baked frames were checked a quarter at a time every game tick (576
+  frames per tick on a 64x36 wall). The checks now run at the start of rendered frames, within a time quota, for a
+  full pass every 200 ms: on 26.3 a tick takes 0.7-0.9 ms instead of 1.4-1.9 ms.
 - **Glow item frames too**: normal and glow item frames are optimized the same way, and a change of light (torches,
   dynamic lights) does not rebuild anything.
 - **No useless map updates**: the game no longer rebuilds a whole map texture when a packet only moves markers.
@@ -65,25 +70,29 @@ vanilla screenshots.
 ### ImageFrame HD images
 
 With [ImageFrame Client](https://modrinth.com/mod/imageframeclient) installed, or on its own (see below), Fast
-ImageFrames handles the HD images of the ImageFrame plugin:
+FrameRate handles the HD images of the ImageFrame plugin:
 
-- **HD images without ImageFrame Client** (1.9.0): when ImageFrame Client is not installed, Fast ImageFrames talks
+- **HD images without ImageFrame Client** (1.9.0): when ImageFrame Client is not installed, Fast FrameRate talks
   to the ImageFrame plugin itself (same channels, same handshake) and downloads, caches and draws the HD images on its
   own. Useful on a Minecraft version ImageFrame Client is not out for yet, such as 26.4. The map previews in the
   inventory still need ImageFrame Client (they replace its tooltips).
 
+- **Identical images loaded once** (1.10.3): ImageFrame servers often send the same picture for many maps
+  (repeated tiles, backgrounds). Each copy used its own place in the map atlas, its own decoding and its own texture;
+  maps with the same image now share them. A 64x36 wall made of 48 repeated tiles uses 48 atlas places instead of
+  2304 and draws about 10% faster, pixel for pixel identical.
 - **Level of detail**: each image is drawn at the resolution its size on screen needs. Far images use no video memory
   of their own, near ones get sharper.
 - **Cache in RAM and on disk**, one folder per server: images show up instantly next time you join, without being
   downloaded again (only when the map still matches).
 - **Smart downloads**: images are requested in the order they appear, a few at a time, refusals are retried.
 - **HD after a server transfer** (1.9.0): when a lobby sends you to another server, the game can report the end of
-  the old connection after the new one has started. Fast ImageFrames took it for the end of the new session: no HD
+  the old connection after the new one has started. Fast FrameRate took it for the end of the new session: no HD
   image was asked for any more (maps kept their vanilla colors) until you joined again or turned the mod off and on.
   The end of a connection now only closes the session it opened, and a server is recognized as soon as it declares
   ImageFrame's HD channel, without waiting for its handshake.
 - **Map previews in the inventory** (setting, on by default): the previews of maps and combined images in ImageFrame
-  Client tooltips are drawn by Fast ImageFrames, with the HD image when there is one, shrunk smoothly to the exact
+  Client tooltips are drawn by Fast FrameRate, with the HD image when there is one, shrunk smoothly to the exact
   pixels of your screen instead of a pixelated, shimmering copy, and as one picture for a whole combined image. Maps
   showing banner or explorer markers keep the ImageFrame Client preview.
 
@@ -91,7 +100,7 @@ ImageFrames handles the HD images of the ImageFrame plugin:
 
 In-game test, 854x480 window, RTX 4060 laptop, Minecraft 1.21.8:
 
-| Scene | Vanilla | Fast ImageFrames |
+| Scene | Vanilla | Fast FrameRate |
 |---|---|---|
 | Wall of 1600 maps (40x40) | 13 FPS | 725 FPS |
 | Wall of 1600 HD maps with ImageFrame Client | 18 FPS | 656 FPS |
@@ -99,7 +108,7 @@ In-game test, 854x480 window, RTX 4060 laptop, Minecraft 1.21.8:
 | 400 item frames holding 12 kinds of items | 94 FPS | 512 FPS |
 
 On a real Paper server with a wall of 2160 HD images (4000 px each): about 30 FPS with ImageFrame Client alone,
-about 800 FPS with Fast ImageFrames.
+about 800 FPS with Fast FrameRate.
 
 ## Compatibility
 - Minecraft **1.21.4 to 1.21.11** and **26.1 to 26.4** on Fabric, with OpenGL or Vulkan.

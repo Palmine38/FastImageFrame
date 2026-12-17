@@ -118,6 +118,8 @@ public final class BakedFrames {
 
     public static final int NOT_BAKEABLE = 0;
     private static final int CHECK_GROUPS = 4;
+    private static final long CHECK_PERIOD_NANOS = CHECK_GROUPS * 50_000_000L;
+    private static final long CHECK_MAX_STEP_NANOS = 50_000_000L;
     private static final int BAKE_BUDGET_PER_TICK = 1024;
     private static final long BAKE_NANOS = 2000000L;
     private static final Direction[] DIRECTIONS = Direction.values();
@@ -282,6 +284,13 @@ public final class BakedFrames {
     private final Long2ByteOpenHashMap mapFrames = new Long2ByteOpenHashMap();
     private final MapRenderState scratch = new MapRenderState();
     private final List<Section> rebuild = new ArrayList<>();
+    private ItemFrame[] checkFrames = new ItemFrame[0];
+    private Section[] checkSections = new Section[0];
+    private int checkSize;
+    private int checkCursor;
+    private double checkDue;
+    private long lastCheckNanos;
+    private boolean checkListStale = true;
     private Section baked;
     private MapAtlas.Slot lastSlot;
     private int lastGeometry;
@@ -575,6 +584,7 @@ public final class BakedFrames {
             ((BakeableFrame) frame).fif$setProbe(0, tick, Long.MIN_VALUE, false, NOT_BAKEABLE);
             Section section = sections.computeIfAbsent(SectionPos.asLong(frame.blockPosition()), Section::new);
             section.frames.add(frame);
+            checkListStale = true;
             markDirty(section);
         }
     }
@@ -586,6 +596,7 @@ public final class BakedFrames {
             Section section = sections.get(key);
             if (section != null) {
                 section.frames.remove(frame);
+                checkListStale = true;
                 markDirty(section);
                 if (section.frames.isEmpty()) {
                     closeMesh(section);
@@ -697,19 +708,12 @@ public final class BakedFrames {
             idMaps = maps;
             clearBakes();
         }
-        int group = (int) (tick % CHECK_GROUPS);
         Vec3 camera = Cameras.position();
         for (Section section : sections.values()) {
-            List<ItemFrame> frames = section.frames;
-            for (int i = 0; i < frames.size(); i++) {
-                ItemFrame frame = frames.get(i);
-                if (!section.dirty && (frame.getId() & (CHECK_GROUPS - 1)) != group) {
-                    continue;
-                }
-                BakeableFrame bakeable = (BakeableFrame) frame;
-                checkFrame(minecraft, section, frame, camera);
-                if (bakeable.fif$isBaked() && !section.dirty) {
-                    relight(minecraft, section, frame);
+            if (section.dirty) {
+                List<ItemFrame> frames = section.frames;
+                for (int i = 0; i < frames.size(); i++) {
+                    checkFrame(minecraft, section, frames.get(i), camera);
                 }
             }
         }
@@ -746,8 +750,10 @@ public final class BakedFrames {
     public void bakePending() {
         Minecraft minecraft = Minecraft.getInstance();
         if (!active || minecraft.level != level || minecraft.getEntityRenderDispatcher().camera == null) {
+            lastCheckNanos = 0;
             return;
         }
+        spreadChecks(minecraft);
         rebuild.clear();
         for (Section section : sections.values()) {
             if (section.dirty) {
@@ -773,6 +779,67 @@ public final class BakedFrames {
             }
             bake(minecraft, section, camera);
             progressed = true;
+        }
+    }
+
+    private void spreadChecks(Minecraft minecraft) {
+        if (checkListStale) {
+            rebuildCheckList();
+        }
+        long now = System.nanoTime();
+        long elapsed = lastCheckNanos == 0 ? 0 : Math.min(now - lastCheckNanos, CHECK_MAX_STEP_NANOS);
+        lastCheckNanos = now;
+        int size = checkSize;
+        if (size == 0) {
+            checkDue = 0;
+            return;
+        }
+        checkDue = Math.min(checkDue + size * (double) elapsed / CHECK_PERIOD_NANOS, size);
+        int count = (int) checkDue;
+        if (count == 0) {
+            return;
+        }
+        checkDue -= count;
+        Vec3 camera = Cameras.position();
+        for (int i = 0; i < count; i++) {
+            if (checkCursor >= size) {
+                checkCursor = 0;
+            }
+            ItemFrame frame = checkFrames[checkCursor];
+            Section section = checkSections[checkCursor++];
+            if (section.dirty) {
+                continue;
+            }
+            checkFrame(minecraft, section, frame, camera);
+            if (((BakeableFrame) frame).fif$isBaked() && !section.dirty) {
+                relight(minecraft, section, frame);
+            }
+        }
+    }
+
+    private void rebuildCheckList() {
+        checkListStale = false;
+        int size = 0;
+        for (Section section : sections.values()) {
+            size += section.frames.size();
+        }
+        if (checkFrames.length < size || checkFrames.length > size * 2 + 64) {
+            checkFrames = new ItemFrame[size];
+            checkSections = new Section[size];
+        } else {
+            java.util.Arrays.fill(checkFrames, null);
+            java.util.Arrays.fill(checkSections, null);
+        }
+        int index = 0;
+        for (Section section : sections.values()) {
+            for (ItemFrame frame : section.frames) {
+                checkFrames[index] = frame;
+                checkSections[index++] = section;
+            }
+        }
+        checkSize = size;
+        if (checkCursor >= size) {
+            checkCursor = 0;
         }
     }
 
@@ -1447,7 +1514,7 @@ public final class BakedFrames {
             //#endif
             case "hashCode" -> System.identityHashCode(proxy);
             case "equals" -> proxy == args[0];
-            case "toString" -> "Fast ImageFrames bake collector";
+            case "toString" -> "Fast FrameRate bake collector";
             default -> {
                 rejected = true;
                 lastRejection = method.toString();
@@ -1939,6 +2006,11 @@ public final class BakedFrames {
         }
         decorationLayers.clear();
         sections.clear();
+        checkFrames = new ItemFrame[0];
+        checkSections = new Section[0];
+        checkSize = 0;
+        checkCursor = 0;
+        checkListStale = true;
         mapFrames.clear();
         frustum = null;
     }

@@ -32,9 +32,9 @@ def token():
 
 
 def post(target, label, versions, auth):
-    jar = os.path.join(JAR_DIR, f"FastImageFrames-{target}-fabric-{VERSION}.jar")
+    jar = os.path.join(JAR_DIR, f"FastFrameRate-{target}-fabric-{VERSION}.jar")
     data = {
-        "name": f"Fast ImageFrames {VERSION} for Minecraft {label}",
+        "name": f"Fast FrameRate {VERSION} for Minecraft {label}",
         "version_number": f"{VERSION}+{target}",
         "changelog": CHANGELOG if target == TARGETS[-1][0] else "",
         "dependencies": [

@@ -352,7 +352,7 @@ public final class MapPreviews {
     private ExecutorService executor() {
         if (worker == null) {
             worker = Executors.newSingleThreadExecutor(r -> {
-                Thread thread = new Thread(r, "FastImageFrames-Map-Previews");
+                Thread thread = new Thread(r, "FastFrameRate-Map-Previews");
                 thread.setDaemon(true);
                 thread.setPriority(Thread.NORM_PRIORITY - 1);
                 return thread;

@@ -36,7 +36,7 @@ version = mod_version
 group = 'fastimageframes'
 
 base {
-    archivesName = "FastImageFrames-${target_name}-fabric"
+    archivesName = "FastFrameRate-${target_name}-fabric"
 }
 
 repositories {
@@ -65,7 +65,7 @@ version = mod_version
 group = 'fastimageframes'
 
 base {
-    archivesName = "FastImageFrames-${target_name}-fabric"
+    archivesName = "FastFrameRate-${target_name}-fabric"
 }
 
 repositories {

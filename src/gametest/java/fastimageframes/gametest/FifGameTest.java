@@ -182,6 +182,17 @@ public class FifGameTest implements FabricClientGameTest {
             benchmarkOnly(context);
             return;
         }
+        if (System.getenv("FIF_DEDUP_AB") != null) {
+            try (TestSingleplayerContext world = context.worldBuilder().create()) {
+                prepareWorld(world);
+                context.waitTicks(200);
+                waitForChunks(world);
+                dedupBenchmark(context, world);
+                logResults();
+                context.waitTicks(100);
+            }
+            return;
+        }
         if (System.getenv("FIF_BLINK_ONLY") != null) {
             try (TestSingleplayerContext world = context.worldBuilder().create()) {
                 prepareWorld(world);
@@ -728,7 +739,7 @@ public class FifGameTest implements FabricClientGameTest {
                 for (int step = 0; step < 2; step++) {
                     boolean on = round % 2 == 0 ? step == 1 : step == 0;
                     setFif(context, on);
-                    results.add(measure(context, String.format(Locale.ROOT, "576 %-24s | %s", item[0], on ? "Fast ImageFrames" : "vanilla")));
+                    results.add(measure(context, String.format(Locale.ROOT, "576 %-24s | %s", item[0], on ? "Fast FrameRate" : "vanilla")));
                 }
             }
             setFif(context, true);
@@ -853,7 +864,7 @@ public class FifGameTest implements FabricClientGameTest {
         world.getServer().runCommand(String.format(Locale.ROOT, "tp @a %.1f %d %.1f 180 -10", baseX + 0.5, baseY + 1, sceneZ + 4.5));
         setFif(context, true);
         context.waitFor(client -> HdCache.INSTANCE.isServerSupported(), 600);
-        check(FakeImageFrameServer.ACKNOWLEDGED.get() > 0, "without ImageFrame Client: Fast ImageFrames answers the ImageFrame handshake");
+        check(FakeImageFrameServer.ACKNOWLEDGED.get() > 0, "without ImageFrame Client: Fast FrameRate answers the ImageFrame handshake");
         context.waitFor(client -> ids.stream().allMatch(FifGameTest::hdShown), 1200);
         context.waitTicks(40);
         check(ids.stream().allMatch(id -> FakeImageFrameServer.requests(id) == 1), "without ImageFrame Client: " + ids.size() + " HD maps downloaded once each, "
@@ -909,14 +920,14 @@ public class FifGameTest implements FabricClientGameTest {
         setImageFrameClientHd(context, true);
         setFif(context, true);
         if (diff >= MAX_VISUAL_DIFF && FabricLoader.getInstance().isModLoaded("immediatelyfast") && differingPercent(vanilla, noHd) < MAX_VISUAL_DIFF) {
-            String note = String.format(Locale.ROOT, "ImageFrame Client alone shows no HD image here: the map atlas of ImmediatelyFast replaces them (%.3f%% pixels differ from Fast ImageFrames)", diff);
+            String note = String.format(Locale.ROOT, "ImageFrame Client alone shows no HD image here: the map atlas of ImmediatelyFast replaces them (%.3f%% pixels differ from Fast FrameRate)", diff);
             LOGGER.info("[FIF] {}", note);
             results.add(note);
         } else {
-            check(diff < MAX_VISUAL_DIFF, String.format(Locale.ROOT, "HD maps of ImageFrame Client: %.3f%% pixels differ without Fast ImageFrames", diff));
+            check(diff < MAX_VISUAL_DIFF, String.format(Locale.ROOT, "HD maps of ImageFrame Client: %.3f%% pixels differ without Fast FrameRate", diff));
         }
         double hdDiff = differingPercent(noHd, fast);
-        check(hdDiff > 2.0, String.format(Locale.ROOT, "HD images really shown with Fast ImageFrames (%.1f%% pixels differ from the vanilla colors)", hdDiff));
+        check(hdDiff > 2.0, String.format(Locale.ROOT, "HD images really shown with Fast FrameRate (%.1f%% pixels differ from the vanilla colors)", hdDiff));
 
         if (IfcLink.isLinked()) {
             hdLodChecks(context, world, ids, sceneZ);
@@ -929,7 +940,7 @@ public class FifGameTest implements FabricClientGameTest {
         int center = ids.get(4);
         int requests = ids.stream().mapToInt(FakeImageFrameServer::requests).sum();
         context.waitFor(client -> ids.stream().allMatch(HdMaps.INSTANCE::hasSource), 600);
-        check(context.computeOnClient(client -> ids.stream().allMatch(id -> ifcTexture(id) == null)), "ImageFrame Client keeps no texture when Fast ImageFrames draws the HD maps");
+        check(context.computeOnClient(client -> ids.stream().allMatch(id -> ifcTexture(id) == null)), "ImageFrame Client keeps no texture when Fast FrameRate draws the HD maps");
 
         context.waitFor(client -> ids.stream().allMatch(HdMaps.INSTANCE::isInAtlas), 600);
         check(true, "HD maps at 4.5 blocks drawn from the map atlas");
@@ -1016,9 +1027,9 @@ public class FifGameTest implements FabricClientGameTest {
         results.add(measure(context, "animated 20x20 wall, 7 images | vanilla"));
         setFif(context, true);
         setBake(context, false);
-        results.add(measure(context, "animated 20x20 wall, 7 images | Fast ImageFrames, not baked"));
+        results.add(measure(context, "animated 20x20 wall, 7 images | Fast FrameRate, not baked"));
         setBake(context, true);
-        results.add(measure(context, "animated 20x20 wall, 7 images | Fast ImageFrames"));
+        results.add(measure(context, "animated 20x20 wall, 7 images | Fast FrameRate"));
         if (System.getenv("FIF_GPU_AB") != null) {
             gpuRounds(context, "animated 20x20 wall, 7 images");
             context.runOnClient(client -> BakedFrames.setGpu(true));
@@ -1241,7 +1252,7 @@ public class FifGameTest implements FabricClientGameTest {
         setFif(context, true);
         context.waitFor(client -> ids.stream().allMatch(HdMaps.INSTANCE::isInAtlas), 2400);
         context.waitTicks(40);
-        results.add(measure(context, IfcLink.isLinked() ? "1600 HD maps | ImageFrame Client + Fast ImageFrames" : "1600 HD maps | Fast ImageFrames alone"));
+        results.add(measure(context, IfcLink.isLinked() ? "1600 HD maps | ImageFrame Client + Fast FrameRate" : "1600 HD maps | Fast FrameRate alone"));
         context.takeScreenshot("bench-hd-wall");
         if (!IfcLink.isLinked()) {
             return;
@@ -1251,6 +1262,76 @@ public class FifGameTest implements FabricClientGameTest {
         context.waitFor(client -> ids.stream().allMatch(id -> ifcTexture(id) != null), 2400);
         results.add(measure(context, "1600 HD maps | ImageFrame Client alone"));
         setFif(context, true);
+    }
+
+    private void dedupBenchmark(ClientGameTestContext context, TestSingleplayerContext world) {
+        int cols = 64;
+        int rows = 36;
+        int wallZ = baseZ - 4;
+        int rounds = Integer.parseInt(System.getenv().getOrDefault("FIF_ROUNDS", "4"));
+        context.runOnClient(client -> FifConfig.hdMaxConcurrentRequests = 64);
+        world.getServer().runOnServer(server -> {
+            ServerLevel level = server.overworld();
+            for (int row = 0; row < rows; row++) {
+                for (int col = 0; col < cols; col++) {
+                    level.setBlockAndUpdate(new BlockPos(baseX - cols / 2 + col, baseY + rows - 1 - row, wallZ - 1), Blocks.STONE.defaultBlockState());
+                }
+            }
+        });
+        world.getServer().runCommand(String.format(Locale.ROOT, "tp @a %.1f %d %.1f 180 -28", baseX + 0.5, baseY, wallZ + 30.0));
+        setFif(context, true);
+        List<Integer> repeatedIds = new ArrayList<>();
+        Path repeatedShot = null;
+        for (String scene : new String[]{"plain", "unique", "repeated"}) {
+            List<Integer> ids = new ArrayList<>();
+            world.getServer().runOnServer(server -> {
+                wallFrames.forEach(ItemFrame::discard);
+                wallFrames.clear();
+                ServerLevel level = server.overworld();
+                Random random = new Random(11);
+                for (int row = 0; row < rows; row++) {
+                    for (int col = 0; col < cols; col++) {
+                        MapId id = randomMap(level, random, false);
+                        if (scene.equals("unique")) {
+                            FakeImageFrameServer.HD_IMAGES.put(id.id(), png(col, row, cols, rows, 256));
+                        } else if (scene.equals("repeated")) {
+                            FakeImageFrameServer.HD_IMAGES.put(id.id(), png(col % 8, row % 6, 8, 6, 256));
+                        }
+                        ids.add(id.id());
+                        wallFrames.add(spawnFrame(level, new BlockPos(baseX - cols / 2 + col, baseY + rows - 1 - row, wallZ), Direction.SOUTH, id, false));
+                    }
+                }
+            });
+            if (!scene.equals("plain")) {
+                context.waitFor(client -> ids.stream().allMatch(HdMaps.INSTANCE::isInAtlas), 6000);
+            }
+            context.waitTicks(100);
+            waitForChunks(world);
+            Path shot = context.takeScreenshot("dedup-" + scene);
+            if (scene.equals("repeated")) {
+                repeatedIds.addAll(ids);
+                repeatedShot = shot;
+            }
+            for (int round = 0; round < rounds; round++) {
+                results.add(measure(context, String.format(Locale.ROOT, "64x36 %-9s round %d", scene, round)));
+            }
+        }
+        int changed = repeatedIds.get(0);
+        byte[] original = FakeImageFrameServer.HD_IMAGES.get(changed);
+        long version = context.computeOnClient(client -> HdCache.INSTANCE.getSourceVersion(changed));
+        FakeImageFrameServer.HD_IMAGES.put(changed, noisePng(256));
+        world.getServer().runOnServer(server -> FakeImageFrameServer.sendUpdated(server.getPlayerList().getPlayers().get(0), changed));
+        context.waitFor(client -> HdCache.INSTANCE.getSourceVersion(changed) > version && HdMaps.INSTANCE.isInAtlas(changed), 600);
+        context.waitTicks(100);
+        double one = differingPercent(repeatedShot, context.takeScreenshot("dedup-one-changed"));
+        check(one > 0.005 && one < 0.3, String.format(Locale.ROOT, "one of 48 repeated HD images updated: only its tile changes (%.3f%% of the screen)", one));
+        long version2 = context.computeOnClient(client -> HdCache.INSTANCE.getSourceVersion(changed));
+        FakeImageFrameServer.HD_IMAGES.put(changed, original);
+        world.getServer().runOnServer(server -> FakeImageFrameServer.sendUpdated(server.getPlayerList().getPlayers().get(0), changed));
+        context.waitFor(client -> HdCache.INSTANCE.getSourceVersion(changed) > version2 && HdMaps.INSTANCE.isInAtlas(changed), 600);
+        context.waitTicks(100);
+        double back = differingPercent(repeatedShot, context.takeScreenshot("dedup-changed-back"));
+        check(back < 0.005, String.format(Locale.ROOT, "HD image set back to the repeated one: wall as before (%.3f%% of the screen differs)", back));
     }
 
     private void benchmark(ClientGameTestContext context, TestSingleplayerContext world) {
@@ -1284,7 +1365,7 @@ public class FifGameTest implements FabricClientGameTest {
         setFif(context, true);
         if (BakedFrames.supported()) {
             setBake(context, false);
-            results.add(measure(context, "1600 maps, visible frames   | Fast ImageFrames, not baked"));
+            results.add(measure(context, "1600 maps, visible frames   | Fast FrameRate, not baked"));
             setBake(context, true);
             context.waitTicks(20);
             int marked = context.computeOnClient(client -> {
@@ -1305,7 +1386,7 @@ public class FifGameTest implements FabricClientGameTest {
             check(baked >= WALL * WALL, "map wall baked: " + baked + " frames (not baked since start: " + reasons + ")");
             results.add("baked vertices per texture: " + context.computeOnClient(client -> BakedFrames.INSTANCE.describeLayers()));
         }
-        results.add(measure(context, "1600 maps, visible frames   | Fast ImageFrames"));
+        results.add(measure(context, "1600 maps, visible frames   | Fast FrameRate"));
         context.takeScreenshot("bench-wall");
 
         world.getServer().runOnServer(server -> wallFrames.forEach(frame -> frame.setInvisible(true)));
@@ -1313,14 +1394,14 @@ public class FifGameTest implements FabricClientGameTest {
         setFif(context, false);
         results.add(measure(context, "1600 maps, invisible frames | vanilla"));
         setFif(context, true);
-        results.add(measure(context, "1600 maps, invisible frames | Fast ImageFrames"));
+        results.add(measure(context, "1600 maps, invisible frames | Fast FrameRate"));
 
         world.getServer().runOnServer(server -> {
             wallFrames.forEach(ItemFrame::discard);
             wallFrames.clear();
         });
         context.waitTicks(40);
-        results.add(measure(context, "same view, no frames         | Fast ImageFrames"));
+        results.add(measure(context, "same view, no frames         | Fast FrameRate"));
     }
 
     private void gpuAb(ClientGameTestContext context, TestSingleplayerContext world) {
@@ -1774,7 +1855,7 @@ public class FifGameTest implements FabricClientGameTest {
                 }
                 return count;
             });
-            check(drawn > 0, "map preview of the " + name + " drawn by Fast ImageFrames: " + drawn + " times in 10 ticks, HD sources " + hd + "/" + ids.length);
+            check(drawn > 0, "map preview of the " + name + " drawn by Fast FrameRate: " + drawn + " times in 10 ticks, HD sources " + hd + "/" + ids.length);
             check(hd == ids.length, "HD images of the " + name + " preview loaded: " + hd + "/" + ids.length);
             results.add(String.format(Locale.ROOT, "map preview %s: %.3f%% of the screen differs from the ImageFrameClient preview", name, differingPercent(ifc, fif)));
         }
@@ -1876,7 +1957,7 @@ public class FifGameTest implements FabricClientGameTest {
                 int mode = reverse ? 2 - step : step;
                 setFif(context, mode != 0);
                 setBake(context, mode == 2);
-                String label = mode == 0 ? "vanilla" : mode == 1 ? "Fast ImageFrames, not baked" : "Fast ImageFrames";
+                String label = mode == 0 ? "vanilla" : mode == 1 ? "Fast FrameRate, not baked" : "Fast FrameRate";
                 results.add(measure(context, "400 item frames with items    | " + label));
             }
         }

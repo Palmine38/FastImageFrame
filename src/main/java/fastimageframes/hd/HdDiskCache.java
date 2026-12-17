@@ -51,7 +51,7 @@ final class HdDiskCache {
     HdDiskCache(Path root) {
         this.root = root;
         this.io = Executors.newSingleThreadExecutor(r -> {
-            Thread thread = new Thread(r, "FastImageFrames-HD-DiskCache");
+            Thread thread = new Thread(r, "FastFrameRate-HD-DiskCache");
             thread.setDaemon(true);
             thread.setPriority(Thread.NORM_PRIORITY - 1);
             return thread;

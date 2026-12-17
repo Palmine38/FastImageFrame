@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "fastimageframes-gametest",
   "version": "1.0.0",
-  "name": "Fast ImageFrames Gametest",
+  "name": "Fast FrameRate Gametest",
   "environment": "*",
   "entrypoints": {
     "main": [

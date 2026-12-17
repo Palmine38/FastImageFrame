@@ -392,18 +392,18 @@ final class SectionMesh {
         //#if MC >= 1.21.5
         try (mesh) {
             //#if MC >= 1.21.6
-            GpuBuffer vertices = RenderSystem.getDevice().createBuffer(() -> "Fast ImageFrames baked vertices", GpuBuffer.USAGE_VERTEX, mesh.vertexBuffer());
+            GpuBuffer vertices = RenderSystem.getDevice().createBuffer(() -> "Fast FrameRate baked vertices", GpuBuffer.USAGE_VERTEX, mesh.vertexBuffer());
             //#else
-            GpuBuffer vertices = RenderSystem.getDevice().createBuffer(() -> "Fast ImageFrames baked vertices", BufferType.VERTICES, BufferUsage.STATIC_WRITE,
+            GpuBuffer vertices = RenderSystem.getDevice().createBuffer(() -> "Fast FrameRate baked vertices", BufferType.VERTICES, BufferUsage.STATIC_WRITE,
                     mesh.vertexBuffer());
             //#endif
             buffers.add(vertices::close);
             GpuBuffer indices = null;
             if (mesh.indexBuffer() != null) {
                 //#if MC >= 1.21.6
-                indices = RenderSystem.getDevice().createBuffer(() -> "Fast ImageFrames baked indices", GpuBuffer.USAGE_INDEX, mesh.indexBuffer());
+                indices = RenderSystem.getDevice().createBuffer(() -> "Fast FrameRate baked indices", GpuBuffer.USAGE_INDEX, mesh.indexBuffer());
                 //#else
-                indices = RenderSystem.getDevice().createBuffer(() -> "Fast ImageFrames baked indices", BufferType.INDICES, BufferUsage.STATIC_WRITE,
+                indices = RenderSystem.getDevice().createBuffer(() -> "Fast FrameRate baked indices", BufferType.INDICES, BufferUsage.STATIC_WRITE,
                         mesh.indexBuffer());
                 //#endif
                 buffers.add(indices::close);
@@ -619,7 +619,7 @@ final class SectionMesh {
             return;
         }
         //#endif
-        pass.pushDebugGroup(() -> "Fast ImageFrames baked frames");
+        pass.pushDebugGroup(() -> "Fast FrameRate baked frames");
         if (iris) {
             IrisCompat.beginEntities();
         }
@@ -819,10 +819,10 @@ final class SectionMesh {
 
     private static RenderPass open(GpuTextureView color, GpuTextureView depth) {
         //#if MC >= 26.2
-        return RenderSystem.getDevice().createCommandEncoder().createRenderPass(() -> "Fast ImageFrames baked frames", color, Optional.empty(), depth,
+        return RenderSystem.getDevice().createCommandEncoder().createRenderPass(() -> "Fast FrameRate baked frames", color, Optional.empty(), depth,
                 OptionalDouble.empty());
         //#else
-        return RenderSystem.getDevice().createCommandEncoder().createRenderPass(() -> "Fast ImageFrames baked frames", color, OptionalInt.empty(), depth,
+        return RenderSystem.getDevice().createCommandEncoder().createRenderPass(() -> "Fast FrameRate baked frames", color, OptionalInt.empty(), depth,
                 OptionalDouble.empty());
         //#endif
     }

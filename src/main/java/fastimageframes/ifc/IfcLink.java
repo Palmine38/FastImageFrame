@@ -108,7 +108,7 @@ public final class IfcLink {
             }));
             install(wrapped);
             linked = true;
-            FastImageFrames.LOGGER.info("ImageFrame Client found: its HD images are downloaded, cached and drawn by Fast ImageFrames");
+            FastImageFrames.LOGGER.info("ImageFrame Client found: its HD images are downloaded, cached and drawn by Fast FrameRate");
         } catch (Throwable e) {
             FastImageFrames.LOGGER.warn("ImageFrame Client found but not recognized, it keeps loading and drawing its HD images itself", e);
         }
@@ -132,7 +132,7 @@ public final class IfcLink {
             ClientPlayNetworking.registerGlobalReceiver(HdPayloads.ClientboundImageMapDetailsResponse.ID, (payload, context) -> {
             });
             own = true;
-            FastImageFrames.LOGGER.info("ImageFrame Client not installed: Fast ImageFrames talks to ImageFrame itself for HD images");
+            FastImageFrames.LOGGER.info("ImageFrame Client not installed: Fast FrameRate talks to ImageFrame itself for HD images");
         } catch (Throwable e) {
             FastImageFrames.LOGGER.warn("Unable to register the ImageFrame channels, HD images are disabled", e);
         }
